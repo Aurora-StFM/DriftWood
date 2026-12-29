@@ -2,6 +2,7 @@
 #include "imsink.h"
 
 #include "wayland/inputmethod.h"
+#include "qwayland-text-input-unstable-v1.h"
 
 #include <QElapsedTimer>
 #include <QTextBoundaryFinder>
