@@ -44,7 +44,7 @@ if(DRIFTWOOD_HAVE_PANEL)
     if(Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
         set(private_code PRIVATE_CODE)
     endif()
-    qt6_generate_wayland_protocol_client_sources(driftwood-keyboard ${private_code}
+    qt6_generate_wayland_protocol_client_sources(driftwood-keyboard ${private_code} NO_INCLUDE_CORE_ONLY
         FILES ${WAYLAND_PROTOCOLS_DIR}/unstable/input-method/input-method-unstable-v1.xml
               ${WAYLAND_PROTOCOLS_DIR}/unstable/text-input/text-input-unstable-v1.xml)
     target_link_libraries(driftwood-keyboard PRIVATE
