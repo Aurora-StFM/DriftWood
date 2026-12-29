@@ -78,6 +78,8 @@ void LocalSink::sendKeyCombo(const QList<int> &modifiers, int key, unsigned keys
 
 void LocalSink::report()
 {
+    m_reported = m_previous;
+    m_previous = m_text;
     Q_EMIT changed();
     Q_EMIT surroundingTextChanged();
 }

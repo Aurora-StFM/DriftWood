@@ -200,6 +200,7 @@ private:
     QElapsedTimer m_lastSpace;
     bool m_spaceAfterWord = false;
     bool m_typedInField = false;
+    QElapsedTimer m_lastEdit; // when we last changed the app's text
 
     int m_shift = 0;
     bool m_shiftAuto = false;

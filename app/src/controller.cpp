@@ -757,6 +757,7 @@ void KeyboardController::backspace()
         if (composingInApp()) {
             m_sink->sendKey(Qt::Key_Backspace);
             m_before = chopGrapheme(m_before);
+            m_lastEdit.start();
         } else {
             m_sink->setPreedit(word());
         }
@@ -779,6 +780,7 @@ void KeyboardController::backspace()
     m_autoSpace = false;
     m_sink->sendKey(Qt::Key_Backspace);
     m_before = chopGrapheme(m_before);
+    m_lastEdit.start();
     afterEdit();
 }
 
@@ -795,6 +797,7 @@ void KeyboardController::enter()
     m_lastCorrection = {};
     m_sink->sendKey(Qt::Key_Return);
     m_before += QLatin1Char('\n');
+    m_lastEdit.start();
     afterEdit();
 }
 
@@ -861,11 +864,13 @@ void KeyboardController::commitText(const QString &text)
 {
     m_sink->commit(text);
     m_before += text;
+    m_lastEdit.start();
 }
 
 void KeyboardController::deleteText(const QString &text)
 {
     m_sink->deleteBefore(text);
+    m_lastEdit.start();
     if (m_before.endsWith(text)) {
         m_before.chop(text.size());
     }
@@ -1099,7 +1104,22 @@ void KeyboardController::onSurroundingText()
     if (!m_sink->supportsComposing()) {
         return; // only fake keys: our own record is all there is
     }
-    m_before = m_sink->textBeforeCursor();
+    const QString reported = m_sink->textBeforeCursor();
+    // Apps answer after a round trip through KWin, often still describing
+    // the text before the keyboard's latest change. Such a report is an
+    // older version of what we know (one is the start of the other); taking
+    // it would make capitals and the double-space period a word late. Keep
+    // ours then; anything else (the cursor moved, the app changed the text)
+    // is news.
+    const bool stale = reported != m_before && m_lastEdit.isValid() && m_lastEdit.elapsed() < 1000
+        && (m_before.startsWith(reported) || reported.startsWith(m_before));
+    if (qEnvironmentVariableIsSet("DRIFTWOOD_DEBUG")) {
+        qDebug("DriftWood: app reports %s%s", qPrintable(reported.right(40)), stale ? " (older than ours, ignored)" : "");
+    }
+    if (stale) {
+        return;
+    }
+    m_before = reported;
     if (!composing()) {
         afterEdit();
     }

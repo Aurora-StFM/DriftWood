@@ -131,6 +131,13 @@ private Q_SLOTS:
         QCOMPARE(m_kb->shiftState(), 1); // new sentence
     }
 
+    void capitalsDontLagBehindSlowApps()
+    {
+        m_sink->setReportLag(true);
+        tap(QStringLiteral("takk. hei. ja "));
+        QCOMPARE(text(), QStringLiteral("Takk. Hei. Ja "));
+    }
+
     void doubleSpacePeriod()
     {
         tap(QStringLiteral("takk  "));

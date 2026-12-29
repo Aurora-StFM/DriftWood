@@ -21,9 +21,12 @@ public:
     // For tests: pretend to be a different kind of field.
     void setContentType(uint hint, uint purpose);
     Q_INVOKABLE void clear();
+    // For tests: report the text as it was one edit ago, like apps that
+    // answer before they have applied the keyboard's latest change.
+    void setReportLag(bool lag) { m_lag = lag; }
 
     bool active() const override { return true; }
-    QString textBeforeCursor() const override { return m_text; }
+    QString textBeforeCursor() const override { return m_lag ? m_reported : m_text; }
     uint hint() const override { return m_hint; }
     uint purpose() const override { return m_purpose; }
     bool supportsComposing() const override { return !(m_hint & HintLatin); }
@@ -43,4 +46,7 @@ private:
     QString m_preedit;
     uint m_hint = 0;
     uint m_purpose = 0;
+    bool m_lag = false;
+    QString m_reported;
+    QString m_previous;
 };
