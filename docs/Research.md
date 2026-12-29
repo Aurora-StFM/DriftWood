@@ -124,7 +124,10 @@ fast typing with overlapping fingers, settings, colours from the Plasma
 colour scheme. Tests: `app/tests/controller_test.cpp`; preview mode
 (`--preview`, `--screenshot`) renders the QML without KWin.
 
-Not yet: tried on a device; resuming a word after the cursor moves back
+Added after the first look (29 Dec 2026): split mode in landscape and a
+chin below the bottom row.
+
+Not yet: tried on a device; typing in two languages without switching; resuming a word after the cursor moves back
 into it; learning new words; haptic/sound feedback; one-handed and
 floating modes; Ctrl/arrow keys.
 

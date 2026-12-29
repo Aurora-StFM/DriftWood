@@ -21,43 +21,79 @@ Rectangle {
     readonly property real stripHeight: Math.round(52 * s)
     readonly property real rowGap: Math.round(9 * s)
     readonly property real keyGap: Math.round(8 * s)
-    readonly property real padBottom: Math.round(12 * s)
+    // A chin below the bottom row, so thumbs don't type at the screen edge.
+    readonly property real padBottom: Math.round(28 * s)
     readonly property real radius8: Math.round(8 * s)
 
     property var keys: []
     property int pressedIndex: -1
     property bool settingsOpen: false
+    // Split in two halves at the screen edges, when the keyboard is wide
+    // (landscape on a tablet).
+    readonly property bool splitMode: controller.splitKeyboard && width >= 1000 * s
+    // Each half takes this share of the width.
+    readonly property real splitShare: 0.4
 
     color: theme.keyboardBackground
     height: stripHeight + 4 * keyHeight + 3 * rowGap + padBottom
 
     // ------------------------------------------------------------ layout
 
+    function keyWidth(k, unit) {
+        return Math.max(0, k.u * unit + (k.u - 1) * keyGap);
+    }
+
+    function place(list, row, r, x, unit, stretchTo) {
+        for (let i = 0; i < row.length; ++i) {
+            const k = row[i];
+            // In a full-width row the last key reaches the right edge exactly.
+            const w = stretchTo !== undefined && i === row.length - 1 ? stretchTo - x : keyWidth(k, unit);
+            if (k.t !== "gap") {
+                list.push(Object.assign({}, k, { x: x, y: r * (keyHeight + rowGap), w: w, h: keyHeight }));
+            }
+            x += w + keyGap;
+        }
+    }
+
+    function rowWidth(row, unit) {
+        let w = (row.length - 1) * keyGap;
+        for (const k of row) w += keyWidth(k, unit);
+        return w;
+    }
+
     function relayout() {
         if (width <= 0) {
             return;
         }
-        const rows = Layouts.rows(controller.page, controller.layout);
+        const split = splitMode;
+        const rows = Layouts.rows(controller.page, controller.layout, split);
         const available = width - 2 * padX;
-        const first = rows[0];
-        let units = 0;
-        for (const k of first) units += k.u;
-        const unit = (available - (first.length - 1) * keyGap) / units;
-
         const list = [];
-        for (let r = 0; r < rows.length; ++r) {
-            let x = padX;
-            const row = rows[r];
-            for (let i = 0; i < row.length; ++i) {
-                const k = row[i];
-                // The last key in a row reaches the right edge exactly.
-                const w = i === row.length - 1 ? padX + available - x : k.u * unit + (k.u - 1) * keyGap;
-                if (k.t !== "gap") {
-                    list.push(Object.assign({}, k, {
-                        x: x, y: r * (keyHeight + rowGap), w: w, h: keyHeight,
-                    }));
+
+        if (split) {
+            // The same key size in both halves, set by the widest half; the
+            // left half starts at the left edge, the right half ends at the
+            // right edge.
+            const half = available * splitShare;
+            let unit = Infinity;
+            for (const row of rows) {
+                for (const side of [row.left, row.right]) {
+                    let units = 0;
+                    for (const k of side) units += k.u;
+                    unit = Math.min(unit, (half - (side.length - 1) * keyGap) / units);
                 }
-                x += w + keyGap;
+            }
+            for (let r = 0; r < rows.length; ++r) {
+                place(list, rows[r].left, r, padX, unit);
+                place(list, rows[r].right, r, padX + available - rowWidth(rows[r].right, unit), unit);
+            }
+        } else {
+            const first = rows[0];
+            let units = 0;
+            for (const k of first) units += k.u;
+            const unit = (available - (first.length - 1) * keyGap) / units;
+            for (let r = 0; r < rows.length; ++r) {
+                place(list, rows[r], r, padX, unit, padX + available);
             }
         }
         keys = list;
@@ -71,6 +107,7 @@ Rectangle {
         }
     }
 
+    onSplitModeChanged: relayout()
     onWidthChanged: relayout()
     onKeyHeightChanged: relayout()
     Component.onCompleted: relayout()
@@ -98,6 +135,10 @@ Rectangle {
                 bestDistance = d;
                 best = i;
             }
+        }
+        // In split mode, a touch in the empty middle types nothing.
+        if (splitMode && bestDistance > Math.pow(keyHeight * 0.6, 2)) {
+            return -1;
         }
         return best;
     }
@@ -554,6 +595,7 @@ Rectangle {
                     { label: qsTr("Capitalize sentences"), on: controller.autoCapitalize, toggle: () => controller.autoCapitalize = !controller.autoCapitalize },
                     { label: qsTr("Suggestions"), on: controller.showSuggestions, toggle: () => controller.showSuggestions = !controller.showSuggestions },
                     { label: qsTr("Double space types a period"), on: controller.doubleSpacePeriod, toggle: () => controller.doubleSpacePeriod = !controller.doubleSpacePeriod },
+                    { label: qsTr("Split in landscape"), on: controller.splitKeyboard, toggle: () => controller.splitKeyboard = !controller.splitKeyboard },
                 ].concat(controller.availableLanguages.map((l) => ({
                     label: l.name,
                     on: controller.languages.indexOf(l.code) >= 0,

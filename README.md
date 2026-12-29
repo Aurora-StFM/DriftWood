@@ -28,8 +28,10 @@ tests and renders like the approved mockup in preview mode. See
   quick spaces type ". ", hold backspace to repeat.
 - No suggestions in password, number, address and terminal fields; number
   fields open the symbol page.
+- Split keyboard in landscape (T|Y, G|H, B|N, space bar on both sides),
+  whole in portrait; a chin under the bottom row.
 - Settings (the gear): autocorrect, capitals, suggestions, double-space
-  period and languages. The globe (or a long press on space) switches
+  period, split keyboard and languages. The globe (or a long press on space) switches
   language. Colours follow the Plasma colour scheme and accent.
 
 ## Installing on Plasma (Fedora)

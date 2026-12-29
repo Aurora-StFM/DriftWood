@@ -47,6 +47,8 @@ class KeyboardController : public QObject
     Q_PROPERTY(bool autoCapitalize READ autoCapitalize WRITE setAutoCapitalize NOTIFY settingsChanged)
     Q_PROPERTY(bool showSuggestions READ showSuggestions WRITE setShowSuggestions NOTIFY settingsChanged)
     Q_PROPERTY(bool doubleSpacePeriod READ doubleSpacePeriod WRITE setDoubleSpacePeriod NOTIFY settingsChanged)
+    // Split in two halves when the keyboard is wide (landscape).
+    Q_PROPERTY(bool splitKeyboard READ splitKeyboard WRITE setSplitKeyboard NOTIFY settingsChanged)
     Q_PROPERTY(QStringList languages READ languages WRITE setLanguages NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList availableLanguages READ availableLanguages CONSTANT)
 
@@ -75,6 +77,8 @@ public:
     void setShowSuggestions(bool on);
     bool doubleSpacePeriod() const { return m_doubleSpacePeriod; }
     void setDoubleSpacePeriod(bool on);
+    bool splitKeyboard() const { return m_splitKeyboard; }
+    void setSplitKeyboard(bool on);
     QStringList languages() const { return m_languages; }
     void setLanguages(const QStringList &languages);
     QVariantList availableLanguages() const;
@@ -167,5 +171,6 @@ private:
     bool m_autoCapitalize = true;
     bool m_showSuggestions = true;
     bool m_doubleSpacePeriod = true;
+    bool m_splitKeyboard = true;
     QStringList m_languages;
 };

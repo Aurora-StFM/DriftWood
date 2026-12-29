@@ -6,6 +6,9 @@
 //   gap    empty space
 //   backspace, enter, shift, space, emoji, hide, lang
 //   page   switches to the page in "to", labelled "label"
+//   split  where the row splits in split mode (left half | right half)
+// In split mode the space bar is two keys, one per half; otherwise the
+// split marker is dropped and the halves of the space bar join up.
 .pragma library
 
 var topHints = { q: "1", w: "2", e: "3", r: "4", t: "5", y: "6", u: "7", i: "8", o: "9", p: "0" };
@@ -27,55 +30,90 @@ function key(t, u, extra) {
     return k;
 }
 function page(to, label, u) { return { t: "page", to: to, label: label, u: u }; }
+var split = { t: "split", u: 0 };
+
+// Splits a row after the first n characters of a string of keys.
+function halves(s, n) {
+    return chars(s.slice(0, n)).concat([split], chars(s.slice(n)));
+}
 
 function bottomRow(pageKey, spaceUnits) {
-    return [pageKey, key("emoji", 1), { t: "char", c: ",", u: 1 }, key("space", spaceUnits),
-            { t: "char", c: ".", u: 1 }, pageKey, key("hide", 1)];
+    return [pageKey, key("emoji", 1), { t: "char", c: ",", u: 1 }, key("space", spaceUnits / 2), split,
+            key("space", spaceUnits / 2), { t: "char", c: ".", u: 1 }, pageKey, key("hide", 1)];
 }
 
 var letters = {
     // 12.5 units per row.
     nb: [
-        chars("qwertyuiopå").concat([key("backspace", 1.5)]),
-        [gap(0.25)].concat(chars("asdfghjkløæ"), [key("enter", 1.25)]),
-        [key("shift", 1.75)].concat(chars("zxcvbnm!?"), [key("shift", 1.75)]),
+        halves("qwertyuiopå", 5).concat([key("backspace", 1.5)]),
+        [gap(0.25)].concat(halves("asdfghjkløæ", 5), [key("enter", 1.25)]),
+        [key("shift", 1.75)].concat(halves("zxcvbnm!?", 5), [key("shift", 1.75)]),
         bottomRow(page("symbols", "?123", 1.25), 6),
     ],
     // 11.5 units per row.
     en: [
-        chars("qwertyuiop").concat([key("backspace", 1.5)]),
-        [gap(0.5)].concat(chars("asdfghjkl"), [key("enter", 2)]),
-        [key("shift", 1.25)].concat(chars("zxcvbnm!?"), [key("shift", 1.25)]),
+        halves("qwertyuiop", 5).concat([key("backspace", 1.5)]),
+        [gap(0.5)].concat(halves("asdfghjkl", 5), [key("enter", 2)]),
+        [key("shift", 1.25)].concat(halves("zxcvbnm!?", 5), [key("shift", 1.25)]),
         bottomRow(page("symbols", "?123", 1.25), 5),
     ],
 };
 
 var symbols = [
-    chars("1234567890/").concat([key("backspace", 1.5)]),
-    [gap(0.25)].concat(chars("@#€%&-+()\"'"), [key("enter", 1.25)]),
-    [page("symbols2", "=\\<", 1.75)].concat(chars("*:;!?_=<>"), [page("symbols2", "=\\<", 1.75)]),
+    halves("1234567890/", 5).concat([key("backspace", 1.5)]),
+    [gap(0.25)].concat(halves("@#€%&-+()\"'", 5), [key("enter", 1.25)]),
+    [page("symbols2", "=\\<", 1.75)].concat(halves("*:;!?_=<>", 4), [page("symbols2", "=\\<", 1.75)]),
     bottomRow(page("letters", "ABC", 1.25), 6),
 ];
 
 var symbols2 = [
-    chars("~`|•√π÷×¶∆\\").concat([key("backspace", 1.5)]),
-    [gap(0.25)].concat(chars("£$¥^°{}[]§©"), [key("enter", 1.25)]),
-    [page("symbols", "?123", 1.75)].concat(chars("…®™✓¡¿«»½"), [page("symbols", "?123", 1.75)]),
+    halves("~`|•√π÷×¶∆\\", 5).concat([key("backspace", 1.5)]),
+    [gap(0.25)].concat(halves("£$¥^°{}[]§©", 5), [key("enter", 1.25)]),
+    [page("symbols", "?123", 1.75)].concat(halves("…®™✓¡¿«»½", 4), [page("symbols", "?123", 1.75)]),
     bottomRow(page("letters", "ABC", 1.25), 6),
 ];
 
 var emoji = [
-    chars("😀😂🤣😊😍😘😎🤔😅😭😢").concat([key("backspace", 1.5)]),
-    chars("😡😴🙄😬🤗🥳😇🤩😱🤯👀🙈"),
-    chars("👍👎👏🙏💪👋🤝💖🔥✨🎉💯"),
-    [page("letters", "ABC", 1.5), key("space", 9.5), key("hide", 1.5)],
+    halves("😀😂🤣😊😍😘😎🤔😅😭😢", 5).concat([key("backspace", 1.5)]),
+    halves("😡😴🙄😬🤗🥳😇🤩😱🤯👀🙈", 6),
+    halves("👍👎👏🙏💪👋🤝💖🔥✨🎉💯", 6),
+    [page("letters", "ABC", 1.5), key("space", 4.75), split, key("space", 4.75), key("hide", 1.5)],
 ];
 
-function rows(pageName, layoutName) {
+function pageRows(pageName, layoutName) {
     if (pageName === "symbols") return symbols;
     if (pageName === "symbols2") return symbols2;
     if (pageName === "emoji") return emoji;
     return letters[layoutName] || letters.en;
+}
+
+// Without split: each row whole (space bar joined). With split: each row
+// as { left: [...], right: [...] }.
+function rows(pageName, layoutName, splitMode) {
+    var result = [];
+    var source = pageRows(pageName, layoutName);
+    for (var r = 0; r < source.length; ++r) {
+        var row = source[r];
+        var at = -1;
+        for (var i = 0; i < row.length; ++i) if (row[i].t === "split") at = i;
+        if (splitMode) {
+            result.push({ left: row.slice(0, at), right: row.slice(at + 1) });
+            continue;
+        }
+        var whole = [];
+        for (var j = 0; j < row.length; ++j) {
+            var k = row[j];
+            if (k.t === "split") continue;
+            var last = whole[whole.length - 1];
+            if (k.t === "space" && last && last.t === "space") {
+                whole[whole.length - 1] = key("space", last.u + k.u);
+            } else {
+                whole.push(k);
+            }
+        }
+        result.push(whole);
+    }
+    return result;
 }
 
 // Long-press alternatives; the top row offers its digit first, like AOSP.

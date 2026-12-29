@@ -96,6 +96,7 @@ KeyboardController::KeyboardController(TextSink *sink, QSettings *settings, cons
     m_autoCapitalize = m_settings->value(QStringLiteral("autoCapitalize"), true).toBool();
     m_showSuggestions = m_settings->value(QStringLiteral("showSuggestions"), true).toBool();
     m_doubleSpacePeriod = m_settings->value(QStringLiteral("doubleSpacePeriod"), true).toBool();
+    m_splitKeyboard = m_settings->value(QStringLiteral("splitKeyboard"), true).toBool();
     for (const QString &code : m_settings->value(QStringLiteral("languages")).toStringList()) {
         if (findLanguage(code) && !m_languages.contains(code)) {
             m_languages << code;
@@ -318,6 +319,7 @@ void KeyboardController::save()
     m_settings->setValue(QStringLiteral("autoCapitalize"), m_autoCapitalize);
     m_settings->setValue(QStringLiteral("showSuggestions"), m_showSuggestions);
     m_settings->setValue(QStringLiteral("doubleSpacePeriod"), m_doubleSpacePeriod);
+    m_settings->setValue(QStringLiteral("splitKeyboard"), m_splitKeyboard);
     m_settings->setValue(QStringLiteral("languages"), m_languages);
     m_settings->setValue(QStringLiteral("language"), m_language);
     m_settings->sync();
@@ -356,6 +358,14 @@ void KeyboardController::setDoubleSpacePeriod(bool on)
 {
     if (m_doubleSpacePeriod != on) {
         m_doubleSpacePeriod = on;
+        save();
+    }
+}
+
+void KeyboardController::setSplitKeyboard(bool on)
+{
+    if (m_splitKeyboard != on) {
+        m_splitKeyboard = on;
         save();
     }
 }
