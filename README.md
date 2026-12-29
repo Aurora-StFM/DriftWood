@@ -9,9 +9,9 @@ Made for touchscreen Linux devices first, the Surface Pro X with the
 [Surface Pro X Fedora kit](https://github.com/Aurora-StFM/surface-pro-x-fedora)
 and the bowshock images in particular.
 
-**Status:** first version of the keyboard, not yet tried on a device. The
-typing engine works and is tested; the keyboard app builds, passes its
-tests and renders like the approved mockup in preview mode. See
+**Status:** first version of the keyboard, working on the maintainer's
+Surface Pro X (Plasma, Fedora): typing with suggestions and autocorrect,
+split mode and terminal mode. See
 [docs/Research.md](docs/Research.md) for the background and the plan.
 
 ![DriftWood in Breeze light](docs/screenshot-light.png)

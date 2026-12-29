@@ -138,7 +138,10 @@ codes only with Ctrl/Alt/Meta held or for keys without text (arrows, F
 keys). Qt apps (Konsole) may not report the terminal content purpose; VTE
 does.
 
-Not yet: tried on a device; typing in two languages without switching; resuming a word after the cursor moves back
+Tried on the Surface Pro X (29 Dec 2026): the keyboard, split mode and
+terminal mode work as intended, including fake-input combinations.
+
+Not yet: typing in two languages without switching; resuming a word after the cursor moves back
 into it; learning new words; haptic/sound feedback; one-handed and
 floating modes; Ctrl/arrow keys.
 
