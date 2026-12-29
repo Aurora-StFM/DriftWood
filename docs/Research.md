@@ -110,6 +110,20 @@ branch `lineage-24.0`, Dec 2026) and KDE's plasma-keyboard
 5. **Optional**: offer the engine to plasma-keyboard as a text composer for
    Latin languages; an open swipe recogniser.
 
+**Toolkit (decided 29 Dec 2026): Qt/QML.** KWin keeps everything about an
+on-screen keyboard on its input panel surface (`zwp_input_panel_surface_v1`):
+showing it only after touch, telling the focused window how much the keyboard
+covers so it can make room, the tray button. Qt can give a window that role
+(plasma-keyboard does); GTK 4 always makes its windows xdg toplevels, so a
+GTK keyboard would have to be a layer-shell surface and lose those. The
+Android look is drawn by the keyboard itself either way.
+
+**GNOME:** Mutter supports no third-party keyboard protocol; the on-screen
+keyboard is part of GNOME Shell. A GNOME version would use the engine
+through an IBus engine (to check: whether the Shell's keyboard shows an IBus
+engine's suggestions), and a Shell extension for the look or a replacement
+keyboard. Plasma first.
+
 Licence (proposed): GPL-3.0-or-later for DriftWood, which allows reusing
 plasma-keyboard code; the LatinIME engine keeps Apache-2.0 in its own
 directory.
