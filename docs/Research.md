@@ -67,6 +67,29 @@ branch `lineage-24.0`, Dec 2026) and KDE's plasma-keyboard
 - Licence: covered by the repository's Apache-2.0 `NOTICE`; worth
   re-checking per file before shipping dictionaries in a package.
 
+## Step 1 results (29 Dec 2026)
+
+- The engine is vendored in `engine/latinime/` with one small patch (a
+  plain-array `ProximityInfo` constructor and `takeSuggestions()`); the JNI
+  types come from a stand-in `jni.h` whose functions abort if ever called,
+  and logging from `engine/compat/log_utils.cpp`. No JDK needed.
+- `driftwood::Engine` (`engine/include/driftwood/engine.h`) opens a
+  dictionary, takes the keyboard's key rectangles (the proximity grid is a
+  port of `ProximityInfo.java`: 32×16 cells, keys within 1.2 key widths),
+  and returns suggestions with AOSP's auto-correct decision (`Suggest.java`:
+  2+ characters, typed word not among the suggestions, no digits, not
+  mostly capitals, first suggestion flagged appropriate, normalized score ≥
+  0.185, the "modest" setting).
+- Dictionaries are built natively, without dicttool: an in-memory version
+  403 dictionary, filled from the word list (with whitelist shortcuts like
+  im → I'm, offensive and not-a-word flags), written out with
+  `flushWithGC()`. The dynamic format's 1 MiB extended region fills up after
+  about 100,000 words, so the builder writes and reopens the dictionary when
+  `needsToRunGC()` says so, as LatinIME does for user dictionaries.
+  Norwegian: 171,008 words, 5.2 MB, under 2 seconds.
+- Touch-position correction (AOSP's per-row "sweet spots") isn't used yet;
+  suggestions rely on key proximity and the dictionary.
+
 ## Plan
 
 1. **Engine library** (`engine/`): LatinIME's `native/jni/src` as a git

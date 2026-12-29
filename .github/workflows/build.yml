@@ -1,0 +1,22 @@
+name: build
+on:
+  push:
+  pull_request:
+jobs:
+  fedora:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: dnf -y install cmake gcc-c++ make libicu-devel zlib-devel
+      - name: Build
+        run: |
+          cmake -S . -B build
+          cmake --build build -j"$(nproc)"
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Try a few words
+        run: |
+          build/engine/driftwood-suggest --layout nb build/dictionaries/main_nb.dict fprdi kjore datamskin
+          build/engine/driftwood-suggest build/dictionaries/main_en_US.dict teh recieve im
