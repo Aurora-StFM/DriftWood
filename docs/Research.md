@@ -141,7 +141,19 @@ does.
 Tried on the Surface Pro X (29 Dec 2026): the keyboard, split mode and
 terminal mode work as intended, including fake-input combinations.
 
-Not yet: typing in two languages without switching; resuming a word after the cursor moves back
+Multilingual typing (29 Dec 2026): AOSP's native engine holds one
+dictionary, and the open LatinIME has no language detection (Gboard's is
+its own). DriftWood runs one engine per enabled language on the same taps.
+The scores are comparable across the nb and en word lists (same LatinIME
+scoring, frequencies 0-255): teh gives the 477893 in English, fprdi gives
+fordi 507247 in Norwegian. Rules: merge the suggestions by score; take the
+strongest autocorrection among the languages, but none when the typed word
+is valid in another of them (og is Norwegian, though English would make it
+"of"); a word valid in exactly one language makes that the leaning
+language, whose scores count 1.15 times. Tests in
+`app/tests/controller_test.cpp`.
+
+Not yet: resuming a word after the cursor moves back
 into it; learning new words; haptic/sound feedback; one-handed and
 floating modes; Ctrl/arrow keys.
 

@@ -25,6 +25,12 @@ split mode and terminal mode. See
 - The word you type is underlined while the strip shows suggestions; space
   or punctuation applies the autocorrection (in blue), and backspace right
   after puts back what you typed.
+- Types in all your languages at once (on by default): Norwegian and
+  English words both get suggestions and corrections without switching.
+  A word that is right in one language is never "corrected" into the
+  other (og stays og), and when both offer something, the language of
+  the last words wins. The space bar shows "Norsk · English"; the globe
+  picks the main language, which sets the key layout.
 - Long-press a key for accents (and the top row's digits); slide to pick.
 - Capitals at the start of sentences, double-tap shift for caps lock, two
   quick spaces type ". ", hold backspace to repeat.
@@ -41,7 +47,8 @@ split mode and terminal mode. See
   (GTK/VTE terminals do) switch to it by themselves; the button pins it on
   or off.
 - Settings (the gear): autocorrect, capitals, suggestions, double-space
-  period, split keyboard, terminal mode in terminals, and languages. The globe (or a long press on space) switches
+  period, typing in all languages at once, split keyboard, terminal mode
+  in terminals, and languages. The globe (or a long press on space) switches
   language. Colours follow the Plasma colour scheme and accent.
 
 ## Installing on Plasma (Fedora)

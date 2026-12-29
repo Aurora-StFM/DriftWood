@@ -665,6 +665,7 @@ Rectangle {
                     { label: qsTr("Capitalize sentences"), on: controller.autoCapitalize, toggle: () => controller.autoCapitalize = !controller.autoCapitalize },
                     { label: qsTr("Suggestions"), on: controller.showSuggestions, toggle: () => controller.showSuggestions = !controller.showSuggestions },
                     { label: qsTr("Double space types a period"), on: controller.doubleSpacePeriod, toggle: () => controller.doubleSpacePeriod = !controller.doubleSpacePeriod },
+                    { label: qsTr("Type in all languages at once"), on: controller.multilingual, toggle: () => controller.multilingual = !controller.multilingual },
                     { label: qsTr("Split in landscape"), on: controller.splitKeyboard, toggle: () => controller.splitKeyboard = !controller.splitKeyboard },
                     { label: qsTr("Terminal keys in terminals"), on: controller.autoTerminal, toggle: () => controller.autoTerminal = !controller.autoTerminal },
                 ].concat(controller.availableLanguages.map((l) => ({

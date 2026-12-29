@@ -222,8 +222,39 @@ private Q_SLOTS:
         QCOMPARE(m_kb->page(), QStringLiteral("letters"));
     }
 
+    void typesBothLanguagesWithoutSwitching()
+    {
+        QVERIFY(m_kb->multilingual());
+        QCOMPARE(m_kb->languageName(), QStringLiteral("Norsk · English"));
+        // Norwegian, an English correction, and words valid in one
+        // language that the other would "correct" (og→of, the).
+        tap(QStringLiteral("jeg vet fprdi "));
+        tap(QStringLiteral("teh keyboatd "));
+        tap(QStringLiteral("og the "));
+        QCOMPARE(text(), QStringLiteral("Jeg vet fordi the keyboard og the "));
+    }
+
+    void leansTowardsTheLastLanguage()
+    {
+        tap(QStringLiteral("the keyboard "));
+        QCOMPARE(m_kb->wordLanguage(), QStringLiteral("en_US"));
+        tap(QStringLiteral("kjore "));
+        QCOMPARE(text(), QStringLiteral("The keyboard kjøre "));
+        QCOMPARE(m_kb->wordLanguage(), QStringLiteral("nb"));
+    }
+
+    void oneLanguageAtATimeWhenOff()
+    {
+        m_kb->setMultilingual(false);
+        QCOMPARE(m_kb->languageName(), QStringLiteral("Norsk"));
+        tap(QStringLiteral("jeg vet "));
+        tap(QStringLiteral("og "));
+        QCOMPARE(text(), QStringLiteral("Jeg vet og "));
+    }
+
     void switchesLanguage()
     {
+        m_kb->setMultilingual(false);
         m_kb->nextLanguage();
         QCOMPARE(m_kb->language(), QStringLiteral("en_US"));
         QCOMPARE(m_kb->layout(), QStringLiteral("en"));

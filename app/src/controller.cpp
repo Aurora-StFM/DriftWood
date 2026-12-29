@@ -19,13 +19,14 @@ struct LanguageInfo {
     const char *code;
     const char *name;
     const char *layout;
+    const char *shortName; // on the space bar when typing in several
 };
 
 // Every language with a word list in dictionaries/source.
 const LanguageInfo kLanguages[] = {
-    {"nb", "Norsk", "nb"},
-    {"en_US", "English (US)", "en"},
-    {"en_GB", "English (UK)", "en"},
+    {"nb", "Norsk", "nb", "Norsk"},
+    {"en_US", "English (US)", "en", "English"},
+    {"en_GB", "English (UK)", "en", "English (UK)"},
 };
 
 const LanguageInfo *findLanguage(const QString &code)
@@ -50,6 +51,10 @@ QStringList defaultLanguages()
     }
     return {QStringLiteral("en_US")};
 }
+
+// Suggestions in the language of the last words count this much more, so a
+// sentence stays in its language when both offer something.
+constexpr double kLanguageBias = 1.15;
 
 // Characters that end a word and may trigger the autocorrection (AOSP's
 // word separators, roughly). Others, like @ / # _, end it as typed.
@@ -99,6 +104,7 @@ KeyboardController::KeyboardController(TextSink *sink, QSettings *settings, cons
     m_doubleSpacePeriod = m_settings->value(QStringLiteral("doubleSpacePeriod"), true).toBool();
     m_splitKeyboard = m_settings->value(QStringLiteral("splitKeyboard"), true).toBool();
     m_autoTerminal = m_settings->value(QStringLiteral("autoTerminal"), true).toBool();
+    m_multilingual = m_settings->value(QStringLiteral("multilingual"), true).toBool();
     for (const QString &code : m_settings->value(QStringLiteral("languages")).toStringList()) {
         if (findLanguage(code) && !m_languages.contains(code)) {
             m_languages << code;
@@ -111,6 +117,7 @@ KeyboardController::KeyboardController(TextSink *sink, QSettings *settings, cons
     if (!m_languages.contains(m_language)) {
         m_language = m_languages.first();
     }
+    m_wordLanguage = m_language;
 
     // The app's answers arrive while we are still handling a key, so look
     // at them once that is done.
@@ -136,8 +143,50 @@ KeyboardController::~KeyboardController() = default;
 
 QString KeyboardController::languageName() const
 {
+    if (multilingualActive()) {
+        QStringList names;
+        for (const QString &code : activeLanguages()) {
+            names << QString::fromUtf8(findLanguage(code)->shortName);
+        }
+        names.removeDuplicates();
+        return names.join(QStringLiteral(" · "));
+    }
     const auto *l = findLanguage(m_language);
     return l ? QString::fromUtf8(l->name) : m_language;
+}
+
+QStringList KeyboardController::activeLanguages() const
+{
+    if (!multilingualActive()) {
+        return {m_language};
+    }
+    QStringList list{m_language};
+    for (const QString &code : m_languages) {
+        if (code != m_language) {
+            list << code;
+        }
+    }
+    return list;
+}
+
+void KeyboardController::noteWordLanguage(const QString &word)
+{
+    // A word found in exactly one language says which one we're writing.
+    if (!multilingualActive() || word.isEmpty()) {
+        return;
+    }
+    QStringList found;
+    const std::string utf8 = word.toStdString();
+    const std::string lower = word.toLower().toStdString();
+    for (const QString &code : activeLanguages()) {
+        driftwood::Engine *e = engineFor(code);
+        if (e && (e->isValidWord(utf8) || e->isValidWord(lower))) {
+            found << code;
+        }
+    }
+    if (found.size() == 1) {
+        m_wordLanguage = found.first();
+    }
 }
 
 QString KeyboardController::layout() const
@@ -260,14 +309,14 @@ void KeyboardController::previousWords(std::vector<std::string> *words, bool *se
     }
 }
 
-driftwood::Engine *KeyboardController::engine()
+driftwood::Engine *KeyboardController::engineFor(const QString &code)
 {
-    auto it = m_engines.find(m_language);
+    auto it = m_engines.find(code);
     if (it != m_engines.end()) {
         return it->second.get();
     }
     std::unique_ptr<driftwood::Engine> e;
-    const QString name = QStringLiteral("main_%1.dict").arg(m_language);
+    const QString name = QStringLiteral("main_%1.dict").arg(code);
     for (const QString &dir : m_dictionaryDirs) {
         const QString path = QDir(dir).filePath(name);
         if (QFileInfo(path).isDir()) {
@@ -286,17 +335,13 @@ driftwood::Engine *KeyboardController::engine()
         qWarning("DriftWood: no dictionary %s in %s", qPrintable(name), qPrintable(m_dictionaryDirs.join(QLatin1Char(':'))));
     }
     auto *raw = e.get();
-    m_engines[m_language] = std::move(e); // remember misses too
+    m_engines[code] = std::move(e); // remember misses too
     return raw;
 }
 
 bool KeyboardController::hasDictionary(const QString &code)
 {
-    const QString saved = m_language;
-    m_language = code;
-    const bool found = engine();
-    m_language = saved;
-    return found;
+    return engineFor(code);
 }
 
 QString KeyboardController::word() const
@@ -323,6 +368,7 @@ void KeyboardController::save()
     m_settings->setValue(QStringLiteral("doubleSpacePeriod"), m_doubleSpacePeriod);
     m_settings->setValue(QStringLiteral("splitKeyboard"), m_splitKeyboard);
     m_settings->setValue(QStringLiteral("autoTerminal"), m_autoTerminal);
+    m_settings->setValue(QStringLiteral("multilingual"), m_multilingual);
     m_settings->setValue(QStringLiteral("languages"), m_languages);
     m_settings->setValue(QStringLiteral("language"), m_language);
     m_settings->sync();
@@ -365,6 +411,16 @@ void KeyboardController::setDoubleSpacePeriod(bool on)
     }
 }
 
+void KeyboardController::setMultilingual(bool on)
+{
+    if (m_multilingual != on) {
+        m_multilingual = on;
+        save();
+        Q_EMIT languageChanged(); // the space bar label
+        updateSuggestions();
+    }
+}
+
 void KeyboardController::setAutoTerminal(bool on)
 {
     if (m_autoTerminal != on) {
@@ -397,6 +453,8 @@ void KeyboardController::setLanguages(const QStringList &languages)
         setLanguage(m_languages.first());
     }
     save();
+    Q_EMIT languageChanged();
+    updateSuggestions();
 }
 
 void KeyboardController::setLanguage(const QString &code)
@@ -406,6 +464,7 @@ void KeyboardController::setLanguage(const QString &code)
     }
     endWord(false, QString());
     m_language = code;
+    m_wordLanguage = code;
     save();
     Q_EMIT languageChanged();
     afterEdit();
@@ -747,6 +806,7 @@ void KeyboardController::pickSuggestion(int slot)
     m_typedInField = true;
     m_lastSpace.invalidate();
     const QString chosen = m_slots.at(slot);
+    noteWordLanguage(chosen);
     if (composing()) {
         const QString typed = word();
         if (composingInApp()) {
@@ -832,6 +892,7 @@ void KeyboardController::endWord(bool allowCorrection, const QString &separator)
         commitText(out + separator);
     }
     m_lastCorrection = out != typed ? Correction{typed, out, separator} : Correction{};
+    noteWordLanguage(out);
     clearWord();
 }
 
@@ -854,48 +915,107 @@ void KeyboardController::updateSuggestions()
     bool pending = false;
     QString best;
 
-    driftwood::Engine *e = suggestionsEnabled() && m_page != QLatin1String("terminal") ? engine() : nullptr;
-    if (e) {
+    // One engine per language in use; with several, their suggestions are
+    // merged by score, favouring the language of the last words.
+    std::vector<std::pair<QString, driftwood::Engine *>> engines;
+    if (suggestionsEnabled() && m_page != QLatin1String("terminal")) {
+        for (const QString &code : activeLanguages()) {
+            if (driftwood::Engine *e = engineFor(code)) {
+                engines.emplace_back(code, e);
+            }
+        }
+    }
+    if (!engines.empty()) {
         std::vector<std::string> previous;
         bool sentenceStart = false;
         previousWords(&previous, &sentenceStart);
+        const QString leaning = multilingualActive() ? m_wordLanguage : m_language;
+        auto weigh = [&](const QString &code, int score) {
+            return code == leaning && engines.size() > 1 ? score * (score >= 0 ? kLanguageBias : 1 / kLanguageBias) : double(score);
+        };
+        struct Candidate {
+            QString word;
+            double score;
+        };
+
         if (composing()) {
             std::vector<driftwood::Tap> taps;
             for (const auto &t : m_word) {
                 taps.push_back(t.tap);
             }
-            const driftwood::Result result = e->suggest(taps, previous, sentenceStart);
             const QString typed = word();
             const bool allCaps = typed.size() > 1 && typed == typed.toUpper() && typed != typed.toLower();
             const bool firstCap = typed.at(0).isUpper();
-            QStringList candidates;
-            for (const auto &s : result.suggestions) {
-                QString w = QString::fromStdString(s.word);
+            auto cased = [&](const std::string &utf8) {
+                QString w = QString::fromStdString(utf8);
                 if (allCaps) {
                     w = w.toUpper();
                 } else if (firstCap && !w.isEmpty()) {
                     w[0] = w.at(0).toUpper();
                 }
-                if (w != typed && !candidates.contains(w)) {
-                    candidates << w;
+                return w;
+            };
+
+            std::vector<Candidate> merged;
+            QStringList validIn;
+            QString correction, correctionLanguage;
+            double correctionScore = 0;
+            for (const auto &[code, e] : engines) {
+                const driftwood::Result result = e->suggest(taps, previous, sentenceStart);
+                if (result.typedWordValid) {
+                    validIn << code;
+                }
+                for (const auto &s : result.suggestions) {
+                    merged.push_back({cased(s.word), weigh(code, s.score)});
+                }
+                if (result.autoCorrect && !result.suggestions.empty()) {
+                    const double score = weigh(code, result.suggestions.front().score);
+                    if (correction.isEmpty() || score > correctionScore) {
+                        correction = cased(result.suggestions.front().word);
+                        correctionLanguage = code;
+                        correctionScore = score;
+                    }
                 }
             }
-            pending = autoCorrectAllowed() && result.autoCorrect && !allCaps && !candidates.isEmpty()
-                && !result.suggestions.empty() && candidates.first().compare(QString::fromStdString(result.suggestions.front().word), Qt::CaseInsensitive) == 0;
+            std::stable_sort(merged.begin(), merged.end(),
+                             [](const Candidate &a, const Candidate &b) { return a.score > b.score; });
+            QStringList candidates;
+            for (const auto &c : merged) {
+                if (c.word != typed && !candidates.contains(c.word)) {
+                    candidates << c.word;
+                }
+            }
+            // A word that is right in another of the languages stays as typed.
+            bool validElsewhere = false;
+            for (const QString &code : validIn) {
+                validElsewhere |= code != correctionLanguage;
+            }
+            pending = autoCorrectAllowed() && !correction.isEmpty() && !allCaps && !validElsewhere
+                && correction != typed;
             if (pending) {
-                best = candidates.first();
-                slotTexts = {typed, candidates.value(0), candidates.value(1)};
+                best = correction;
+                candidates.removeAll(correction);
+                slotTexts = {typed, correction, candidates.value(0)};
             } else {
                 slotTexts = {candidates.value(0), typed, candidates.value(1)};
             }
         } else {
-            const auto predictions = e->predict(previous, sentenceStart);
+            std::vector<Candidate> merged;
+            for (const auto &[code, e] : engines) {
+                for (const auto &s : e->predict(previous, sentenceStart)) {
+                    merged.push_back({QString::fromStdString(s.word), weigh(code, s.score)});
+                }
+            }
+            std::stable_sort(merged.begin(), merged.end(),
+                             [](const Candidate &a, const Candidate &b) { return a.score > b.score; });
             QStringList words;
-            for (const auto &s : predictions) {
+            for (const auto &c : merged) {
                 if (words.size() == 3) {
                     break;
                 }
-                words << QString::fromStdString(s.word);
+                if (!words.contains(c.word)) {
+                    words << c.word;
+                }
             }
             slotTexts = {words.value(1), words.value(0), words.value(2)};
         }

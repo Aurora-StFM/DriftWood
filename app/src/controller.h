@@ -56,6 +56,8 @@ class KeyboardController : public QObject
     // Switch to terminal mode in fields that say they are terminals.
     Q_PROPERTY(bool autoTerminal READ autoTerminal WRITE setAutoTerminal NOTIFY settingsChanged)
     Q_PROPERTY(bool splitKeyboard READ splitKeyboard WRITE setSplitKeyboard NOTIFY settingsChanged)
+    // Suggest and correct in all enabled languages at once, without switching.
+    Q_PROPERTY(bool multilingual READ multilingual WRITE setMultilingual NOTIFY settingsChanged)
     Q_PROPERTY(QStringList languages READ languages WRITE setLanguages NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList availableLanguages READ availableLanguages CONSTANT)
 
@@ -89,6 +91,8 @@ public:
     void setDoubleSpacePeriod(bool on);
     bool autoTerminal() const { return m_autoTerminal; }
     void setAutoTerminal(bool on);
+    bool multilingual() const { return m_multilingual; }
+    void setMultilingual(bool on);
     bool splitKeyboard() const { return m_splitKeyboard; }
     void setSplitKeyboard(bool on);
     QStringList languages() const { return m_languages; }
@@ -124,6 +128,8 @@ public:
 
     // For the tests: whether a dictionary was found for the language.
     bool hasDictionary(const QString &code);
+    // The language the last words were in (multilingual typing).
+    QString wordLanguage() const { return m_wordLanguage; }
 
 Q_SIGNALS:
     void suggestionsChanged();
@@ -148,7 +154,13 @@ private:
         bool valid() const { return !corrected.isEmpty(); }
     };
 
-    driftwood::Engine *engine();
+    driftwood::Engine *engine() { return engineFor(m_language); }
+    driftwood::Engine *engineFor(const QString &code);
+    // The languages to suggest in: all enabled ones when multilingual (the
+    // main one first), otherwise the main one.
+    QStringList activeLanguages() const;
+    bool multilingualActive() const { return m_multilingual && m_languages.size() > 1; }
+    void noteWordLanguage(const QString &word);
     QString word() const;
     bool composingInApp() const; // the word is in the app, not a preedit
     bool autoCorrectAllowed() const;
@@ -200,6 +212,8 @@ private:
     bool m_showSuggestions = true;
     bool m_doubleSpacePeriod = true;
     bool m_splitKeyboard = true;
+    bool m_multilingual = true;
+    QString m_wordLanguage;
     bool m_autoTerminal = true;
     bool m_terminalPinned = false;
     int m_ctrl = 0;
