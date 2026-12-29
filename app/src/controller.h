@@ -32,8 +32,13 @@ class KeyboardController : public QObject
     Q_PROPERTY(bool composing READ composing NOTIFY suggestionsChanged)
     // 0 off, 1 next letter only, 2 caps lock.
     Q_PROPERTY(int shiftState READ shiftState NOTIFY shiftStateChanged)
-    // letters, symbols, symbols2, emoji
+    // letters, symbols, symbols2, emoji, terminal
     Q_PROPERTY(QString page READ page WRITE setPage NOTIFY pageChanged)
+    // Terminal mode's sticky modifiers: 0 off, 1 for the next key, 2 locked.
+    // Shift is shiftState.
+    Q_PROPERTY(int ctrlState READ ctrlState NOTIFY modifiersChanged)
+    Q_PROPERTY(int altState READ altState NOTIFY modifiersChanged)
+    Q_PROPERTY(int metaState READ metaState NOTIFY modifiersChanged)
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)
     Q_PROPERTY(QString languageName READ languageName NOTIFY languageChanged)
     // Which key layout the language uses: nb or en.
@@ -48,6 +53,8 @@ class KeyboardController : public QObject
     Q_PROPERTY(bool showSuggestions READ showSuggestions WRITE setShowSuggestions NOTIFY settingsChanged)
     Q_PROPERTY(bool doubleSpacePeriod READ doubleSpacePeriod WRITE setDoubleSpacePeriod NOTIFY settingsChanged)
     // Split in two halves when the keyboard is wide (landscape).
+    // Switch to terminal mode in fields that say they are terminals.
+    Q_PROPERTY(bool autoTerminal READ autoTerminal WRITE setAutoTerminal NOTIFY settingsChanged)
     Q_PROPERTY(bool splitKeyboard READ splitKeyboard WRITE setSplitKeyboard NOTIFY settingsChanged)
     Q_PROPERTY(QStringList languages READ languages WRITE setLanguages NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList availableLanguages READ availableLanguages CONSTANT)
@@ -63,6 +70,9 @@ public:
     int shiftState() const { return m_shift; }
     QString page() const { return m_page; }
     void setPage(const QString &page);
+    int ctrlState() const { return m_ctrl; }
+    int altState() const { return m_alt; }
+    int metaState() const { return m_meta; }
     QString language() const { return m_language; }
     QString languageName() const;
     QString layout() const;
@@ -77,6 +87,8 @@ public:
     void setShowSuggestions(bool on);
     bool doubleSpacePeriod() const { return m_doubleSpacePeriod; }
     void setDoubleSpacePeriod(bool on);
+    bool autoTerminal() const { return m_autoTerminal; }
+    void setAutoTerminal(bool on);
     bool splitKeyboard() const { return m_splitKeyboard; }
     void setSplitKeyboard(bool on);
     QStringList languages() const { return m_languages; }
@@ -94,9 +106,21 @@ public:
     Q_INVOKABLE void enter();
     Q_INVOKABLE void pickSuggestion(int slot);
     Q_INVOKABLE void pressShift();
+    // Caps Lock key (terminal mode): caps lock on or off.
+    Q_INVOKABLE void toggleCapsLock();
     Q_INVOKABLE void nextLanguage();
     Q_INVOKABLE void setLanguage(const QString &code);
     Q_INVOKABLE void hide();
+
+    // Terminal mode. The button in the strip pins it on or off; fields that
+    // are terminals switch to it by themselves (autoTerminal).
+    Q_INVOKABLE void toggleTerminal();
+    // ctrl, alt or meta: tap for the next key, double tap to lock.
+    Q_INVOKABLE void pressModifier(const QString &name);
+    // A character key: base and shifted are what it types (US layout).
+    Q_INVOKABLE void terminalChar(const QString &base, const QString &shifted);
+    // A named key from keys.h: Esc, Tab, F1, Up, PgDn, Backspace, ...
+    Q_INVOKABLE void terminalKey(const QString &name);
 
     // For the tests: whether a dictionary was found for the language.
     bool hasDictionary(const QString &code);
@@ -110,6 +134,7 @@ Q_SIGNALS:
     void fieldChanged();
     void settingsChanged();
     void hideRequested();
+    void modifiersChanged();
 
 private:
     struct Typed {
@@ -143,6 +168,9 @@ private:
     void onSurroundingText();
     void onFieldChanged();
     void save();
+    void sendCombo(int key, unsigned keysym, const QString &keyLabel);
+    void releaseOneShotModifiers();
+    bool anyModifier() const { return m_ctrl || m_alt || m_meta; }
 
     TextSink *m_sink;
     QSettings *m_settings;
@@ -172,5 +200,12 @@ private:
     bool m_showSuggestions = true;
     bool m_doubleSpacePeriod = true;
     bool m_splitKeyboard = true;
+    bool m_autoTerminal = true;
+    bool m_terminalPinned = false;
+    int m_ctrl = 0;
+    int m_alt = 0;
+    int m_meta = 0;
+    QElapsedTimer m_lastModifierPress;
+    QString m_lastModifier;
     QStringList m_languages;
 };

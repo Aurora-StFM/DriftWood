@@ -127,6 +127,17 @@ colour scheme. Tests: `app/tests/controller_test.cpp`; preview mode
 Added after the first look (29 Dec 2026): split mode in landscape and a
 chin below the bottom row.
 
+Terminal mode (29 Dec 2026): KWin's `allowInterface` gives the input
+method connection every global, including the restricted
+`org_kde_kwin_fake_input`, so the keyboard KWin started can send real key
+presses (Linux key codes) like plasma-keyboard does. input-method-v1's
+keysym request takes modifiers, but KWin ignores them for text-input-v3
+apps, so combinations need fake-input. Key codes go through the user's
+keyboard layout, so DriftWood commits plain characters as text and uses key
+codes only with Ctrl/Alt/Meta held or for keys without text (arrows, F
+keys). Qt apps (Konsole) may not report the terminal content purpose; VTE
+does.
+
 Not yet: tried on a device; typing in two languages without switching; resuming a word after the cursor moves back
 into it; learning new words; haptic/sound feedback; one-handed and
 floating modes; Ctrl/arrow keys.

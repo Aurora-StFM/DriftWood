@@ -31,6 +31,8 @@ public:
     void commit(const QString &text) override;
     void deleteBefore(const QString &text) override;
     void sendKey(int qtKey) override;
+    // Shown as [Ctrl+C] in the test field; plain Backspace, Enter and Tab act.
+    void sendKeyCombo(const QList<int> &modifiers, int key, unsigned keysym, const QString &label) override;
 
 Q_SIGNALS:
     void changed();

@@ -9,7 +9,8 @@ qt_standard_project_setup()
 add_library(driftwood-keyboard-core STATIC
     src/controller.cpp src/controller.h
     src/localsink.cpp src/localsink.h
-    src/textsink.h)
+    src/textsink.h
+    src/keys.h)
 target_include_directories(driftwood-keyboard-core PUBLIC src)
 target_link_libraries(driftwood-keyboard-core PUBLIC driftwood-engine Qt6::Core)
 
@@ -33,6 +34,8 @@ if(TARGET Qt6::WaylandClient AND Qt6_VERSION VERSION_GREATER_EQUAL 6.5)
     pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
     pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
     pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+    # KWin's fake-input, for terminal mode's modifier and special keys.
+    find_package(PlasmaWaylandProtocols REQUIRED)
     set(DRIFTWOOD_HAVE_PANEL ON)
 endif()
 
@@ -46,7 +49,8 @@ if(DRIFTWOOD_HAVE_PANEL)
     endif()
     qt6_generate_wayland_protocol_client_sources(driftwood-keyboard ${private_code} NO_INCLUDE_CORE_ONLY
         FILES ${WAYLAND_PROTOCOLS_DIR}/unstable/input-method/input-method-unstable-v1.xml
-              ${WAYLAND_PROTOCOLS_DIR}/unstable/text-input/text-input-unstable-v1.xml)
+              ${WAYLAND_PROTOCOLS_DIR}/unstable/text-input/text-input-unstable-v1.xml
+              ${PLASMA_WAYLAND_PROTOCOLS_DIR}/fake-input.xml)
     target_link_libraries(driftwood-keyboard PRIVATE
         Qt6::WaylandClient Qt6::WaylandClientPrivate Qt6::GuiPrivate PkgConfig::XKBCOMMON)
     target_compile_definitions(driftwood-keyboard PRIVATE DRIFTWOOD_HAVE_PANEL=1)

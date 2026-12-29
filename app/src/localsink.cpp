@@ -60,6 +60,22 @@ void LocalSink::sendKey(int qtKey)
     report();
 }
 
+void LocalSink::sendKeyCombo(const QList<int> &modifiers, int key, unsigned keysym, const QString &label)
+{
+    Q_UNUSED(key)
+    if (modifiers.isEmpty() && keysym == 0xff08) {
+        sendKey(Qt::Key_Backspace);
+        return;
+    }
+    if (modifiers.isEmpty() && keysym == 0xff0d) {
+        sendKey(Qt::Key_Return);
+        return;
+    }
+    m_preedit.clear();
+    m_text += modifiers.isEmpty() && keysym == 0xff09 ? QStringLiteral("\t") : QLatin1Char('[') + label + QLatin1Char(']');
+    report();
+}
+
 void LocalSink::report()
 {
     Q_EMIT changed();

@@ -80,7 +80,46 @@ var emoji = [
     [page("letters", "ABC", 1.5), key("space", 4.75), split, key("space", 4.75), key("hide", 1.5)],
 ];
 
+// Terminal mode: a tenkeyless keyboard, US layout. 18.5 units per row:
+// the main block (15), a half-unit gap, the navigation block (3).
+//   tchar  types c, or s with shift (shown small in the corner)
+//   tkey   a named key (see app/src/keys.h); repeat keys repeat when held
+//   mod    ctrl, alt or meta, sticky; shift and caps work as on letters
+function tchars(s, shifted) {
+    var keys = [];
+    var a = Array.from(s), b = Array.from(shifted || "");
+    for (var i = 0; i < a.length; ++i) keys.push({ t: "tchar", c: a[i], s: b[i] || "", u: 1 });
+    return keys;
+}
+function tkey(name, u, label, repeat) {
+    return { t: "tkey", name: name, label: label !== undefined ? label : name, u: u, repeat: !!repeat };
+}
+function mod(name, label, u) { return { t: "mod", name: name, label: label, u: u }; }
+function fkeys(from, to) {
+    var keys = [];
+    for (var i = from; i <= to; ++i) keys.push(tkey("F" + i, 1));
+    return keys;
+}
+
+var terminal = [
+    [tkey("Esc", 1)].concat([gap(1)], fkeys(1, 4), [gap(0.5)], fkeys(5, 8), [gap(0.5)], fkeys(9, 12),
+                            [gap(0.5), page("letters", "ABC", 1.5), key("hide", 1.5)]),
+    tchars("`1234567890-=", "~!@#$%^&*()_+").concat([tkey("Backspace", 2, "", true), gap(0.5),
+        tkey("Ins", 1), tkey("Home", 1), tkey("PgUp", 1, "PgUp", true)]),
+    [tkey("Tab", 1.5)].concat(tchars("qwertyuiop[]", "QWERTYUIOP{}"), tchars("\\", "|"),
+        [gap(0.5), tkey("Del", 1, "Del", true), tkey("End", 1), tkey("PgDn", 1, "PgDn", true)]),
+    [{ t: "caps", u: 1.75 }].concat(tchars("asdfghjkl;'", "ASDFGHJKL:\""), [tkey("Enter", 2.25, "")]),
+    [key("shift", 2.25)].concat(tchars("zxcvbnm,./", "ZXCVBNM<>?"),
+        [key("shift", 2.75), gap(1.5), tkey("Up", 1, "", true)]),
+    [mod("ctrl", "Ctrl", 1.25), mod("meta", "Meta", 1.25), mod("alt", "Alt", 1.25), tkey("Space", 7.5, ""),
+     mod("alt", "Alt", 1.25), mod("meta", "Meta", 1.25), mod("ctrl", "Ctrl", 1.25), gap(0.5),
+     tkey("Left", 1, "", true), tkey("Down", 1, "", true), tkey("Right", 1, "", true)],
+];
+// The last tchars("\\") above is one key: a backslash, | with shift.
+terminal[2][13].u = 1.5;
+
 function pageRows(pageName, layoutName) {
+    if (pageName === "terminal") return terminal;
     if (pageName === "symbols") return symbols;
     if (pageName === "symbols2") return symbols2;
     if (pageName === "emoji") return emoji;
@@ -96,7 +135,7 @@ function rows(pageName, layoutName, splitMode) {
         var row = source[r];
         var at = -1;
         for (var i = 0; i < row.length; ++i) if (row[i].t === "split") at = i;
-        if (splitMode) {
+        if (splitMode && at >= 0) {
             result.push({ left: row.slice(0, at), right: row.slice(at + 1) });
             continue;
         }

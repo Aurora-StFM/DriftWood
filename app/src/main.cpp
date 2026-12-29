@@ -46,7 +46,8 @@ int main(int argc, char **argv)
     QCommandLineOption screenshot(QStringLiteral("screenshot"),
                                   QStringLiteral("Preview only: save the window to a PNG file and quit."), QStringLiteral("file"));
     QCommandLineOption type(QStringLiteral("type"), QStringLiteral("Preview only: type this text into the test field first."), QStringLiteral("text"));
-    parser.addOptions({preview, theme, accent, width, screenshot, type});
+    QCommandLineOption page(QStringLiteral("page"), QStringLiteral("Preview only: start on a page (letters, symbols, emoji, terminal)."), QStringLiteral("page"));
+    parser.addOptions({preview, theme, accent, width, screenshot, type, page});
     parser.process(app);
 
     const bool previewMode = parser.isSet(preview) || parser.isSet(screenshot);
@@ -132,9 +133,14 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (parser.isSet(page) && localSink) {
+        controller.setPage(parser.value(page));
+    }
     if (parser.isSet(type) && localSink) {
         for (const QString &ch : parser.value(type).split(QString(), Qt::SkipEmptyParts)) {
-            if (ch == QLatin1String(" ")) {
+            if (controller.page() == QLatin1String("terminal")) {
+                controller.terminalChar(ch, QString());
+            } else if (ch == QLatin1String(" ")) {
                 controller.space();
             } else {
                 controller.typeChar(ch.toLower());

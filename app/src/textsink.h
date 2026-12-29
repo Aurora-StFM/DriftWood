@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <QList>
 #include <QObject>
 #include <QString>
 
@@ -58,6 +59,11 @@ public:
     virtual void deleteBefore(const QString &text) = 0;
     // Qt::Key_Backspace, Qt::Key_Return, Qt::Key_Left, Qt::Key_Right.
     virtual void sendKey(int qtKey) = 0;
+    // A key press with modifiers held, like a real keyboard (terminal mode).
+    // modifiers and key are Linux key codes; keysym is the fallback when the
+    // compositor offers no fake-input (then modifiers are lost); label is
+    // for showing it, like "Ctrl+Shift+C".
+    virtual void sendKeyCombo(const QList<int> &modifiers, int key, unsigned keysym, const QString &label) = 0;
 
 Q_SIGNALS:
     void activeChanged();

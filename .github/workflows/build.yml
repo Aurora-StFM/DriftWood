@@ -12,7 +12,7 @@ jobs:
         run: >
           dnf -y install cmake gcc-c++ make libicu-devel zlib-devel
           qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel
-          qt6-qtwayland-devel qt6-qtsvg wayland-devel wayland-protocols-devel
+          qt6-qtwayland-devel qt6-qtsvg wayland-devel wayland-protocols-devel plasma-wayland-protocols-devel
           libxkbcommon-devel google-noto-sans-fonts
       - name: Build
         run: |
@@ -33,6 +33,7 @@ jobs:
         run: |
           build/app/driftwood-keyboard --preview --theme light --type "jeg kommer ikke i dag, fprdi" --screenshot light.png
           build/app/driftwood-keyboard --preview --theme dark --type "hei" --screenshot dark.png
+          build/app/driftwood-keyboard --preview --theme light --page terminal --type "ls -la" --screenshot terminal.png
       - uses: actions/upload-artifact@v4
         with:
           name: screenshots

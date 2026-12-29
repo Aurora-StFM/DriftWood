@@ -24,8 +24,10 @@ public:
     void commit(const QString &text) override;
     void deleteBefore(const QString &text) override;
     void sendKey(int qtKey) override;
+    void sendKeyCombo(const QList<int> &modifiers, int key, unsigned keysym, const QString &label) override;
 
 private:
     void sendKeysym(uint sym);
     InputMethod *m_im;
+    class FakeInput *m_fakeInput;
 };

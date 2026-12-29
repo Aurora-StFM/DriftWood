@@ -28,14 +28,20 @@ Rectangle {
     property var keys: []
     property int pressedIndex: -1
     property bool settingsOpen: false
+    property var repeatAction: () => {}
     // Split in two halves at the screen edges, when the keyboard is wide
     // (landscape on a tablet).
-    readonly property bool splitMode: controller.splitKeyboard && width >= 1000 * s
+    readonly property bool terminal: controller.page === "terminal"
+    readonly property bool splitMode: controller.splitKeyboard && width >= 1000 * s && !terminal
+    // Terminal mode has six shorter rows.
+    readonly property int rowCount: terminal ? 6 : 4
+    readonly property real rowHeight: terminal ? Math.round(52 * s) : keyHeight
+    readonly property real rowSpacing: terminal ? Math.round(6 * s) : rowGap
     // Each half takes this share of the width.
     readonly property real splitShare: 0.4
 
     color: theme.keyboardBackground
-    height: stripHeight + 4 * keyHeight + 3 * rowGap + padBottom
+    height: stripHeight + rowCount * rowHeight + (rowCount - 1) * rowSpacing + padBottom
 
     // ------------------------------------------------------------ layout
 
@@ -49,7 +55,7 @@ Rectangle {
             // In a full-width row the last key reaches the right edge exactly.
             const w = stretchTo !== undefined && i === row.length - 1 ? stretchTo - x : keyWidth(k, unit);
             if (k.t !== "gap") {
-                list.push(Object.assign({}, k, { x: x, y: r * (keyHeight + rowGap), w: w, h: keyHeight }));
+                list.push(Object.assign({}, k, { x: x, y: r * (rowHeight + rowSpacing), w: w, h: rowHeight }));
             }
             x += w + keyGap;
         }
@@ -87,6 +93,14 @@ Rectangle {
                 place(list, rows[r].left, r, padX, unit);
                 place(list, rows[r].right, r, padX + available - rowWidth(rows[r].right, unit), unit);
             }
+        } else if (terminal) {
+            // Every row is 18.5 units; widths include the gaps they cover,
+            // so the columns line up like on a real keyboard.
+            const units = 18.5;
+            const unit = (available - (units - 1) * keyGap) / units;
+            for (let r = 0; r < rows.length; ++r) {
+                place(list, rows[r], r, padX, unit);
+            }
         } else {
             const first = rows[0];
             let units = 0;
@@ -108,6 +122,7 @@ Rectangle {
     }
 
     onSplitModeChanged: relayout()
+    onRowHeightChanged: relayout()
     onWidthChanged: relayout()
     onKeyHeightChanged: relayout()
     Component.onCompleted: relayout()
@@ -122,6 +137,12 @@ Rectangle {
         if (controller.shiftState === 0 || controller.page !== "letters") return c;
         const upper = c.toUpperCase();
         return upper.length === c.length ? upper : c;
+    }
+
+    // A terminal key's label: the letter in caps with shift or caps lock.
+    function terminalLabel(k) {
+        if (controller.shiftState > 0 && k.s && k.s.toLowerCase() === k.c) return k.s;
+        return k.c;
     }
 
     function keyAt(x, y) {
@@ -159,7 +180,7 @@ Rectangle {
 
         Row {
             anchors { left: settingsButton.right; right: languageButton.left; verticalCenter: parent.verticalCenter }
-            visible: controller.suggestionsEnabled && !keyboard.settingsOpen
+            visible: controller.suggestionsEnabled && !keyboard.settingsOpen && !keyboard.terminal
             Repeater {
                 model: 3
                 Item {
@@ -212,18 +233,36 @@ Rectangle {
             color: theme.text
         }
 
+        Text {
+            anchors.centerIn: parent
+            visible: keyboard.terminal && !keyboard.settingsOpen
+            text: qsTr("Terminal")
+            font.pixelSize: Math.round(16 * keyboard.s)
+            color: theme.hint
+        }
+
         StripButton {
             id: languageButton
-            anchors.right: parent.right
+            anchors.right: terminalButton.left
             icon: "language"
-            visible: controller.languages.length > 1
+            visible: controller.languages.length > 1 && !keyboard.terminal
+            width: visible ? Math.round(52 * keyboard.s) : 0
             onClicked: controller.nextLanguage()
+        }
+
+        StripButton {
+            id: terminalButton
+            anchors.right: parent.right
+            icon: "terminal"
+            highlighted: keyboard.terminal
+            onClicked: controller.toggleTerminal()
         }
     }
 
     component StripButton: Item {
         id: button
         property string icon
+        property bool highlighted: false
         signal clicked
         width: Math.round(52 * keyboard.s)
         height: Math.round(44 * keyboard.s)
@@ -231,15 +270,15 @@ Rectangle {
         Rectangle {
             anchors.fill: parent
             radius: keyboard.radius8
-            color: theme.keyPressed
-            opacity: buttonArea.pressed ? 0.6 : 0
+            color: button.highlighted ? theme.action : theme.keyPressed
+            opacity: button.highlighted ? 1 : buttonArea.pressed ? 0.6 : 0
         }
         Image {
             anchors.centerIn: parent
             width: Math.round(22 * keyboard.s)
             height: width
             sourceSize: Qt.size(width * 2, height * 2)
-            source: Icons.url(button.icon, theme.icon)
+            source: Icons.url(button.icon, button.highlighted ? theme.actionText : theme.icon)
         }
         MouseArea {
             id: buttonArea
@@ -253,7 +292,7 @@ Rectangle {
     Item {
         id: keysArea
         anchors { left: parent.left; right: parent.right; top: strip.bottom }
-        height: 4 * keyHeight + 3 * rowGap
+        height: rowCount * rowHeight + (rowCount - 1) * rowSpacing
 
         Repeater {
             model: keyboard.keys
@@ -263,7 +302,14 @@ Rectangle {
                 required property int index
                 readonly property var k: modelData
                 readonly property bool pressed: index === keyboard.pressedIndex
-                readonly property bool isFunction: ["backspace", "shift", "page", "emoji", "hide", "lang"].indexOf(k.t) >= 0
+                readonly property bool isEnter: k.t === "enter" || (k.t === "tkey" && k.name === "Enter")
+                readonly property bool isFunction: ["backspace", "shift", "page", "emoji", "hide", "lang", "mod", "caps"].indexOf(k.t) >= 0
+                                                   || (k.t === "tkey" && k.name !== "Space" && k.name !== "Enter")
+                // Sticky modifiers and caps lock: tinted when on for the next
+                // key, solid when locked.
+                readonly property int modState: k.t === "mod" ? (k.name === "ctrl" ? controller.ctrlState
+                                                                : k.name === "alt" ? controller.altState : controller.metaState)
+                                              : k.t === "caps" ? (controller.shiftState === 2 ? 2 : 0) : 0
                 x: k.x
                 y: k.y
                 width: k.w
@@ -279,7 +325,8 @@ Rectangle {
                 Rectangle {
                     anchors.fill: parent
                     radius: keyboard.radius8
-                    color: k.t === "enter" ? (keyItem.pressed ? theme.actionPressed : theme.action)
+                    color: keyItem.isEnter || keyItem.modState === 2 ? (keyItem.pressed ? theme.actionPressed : theme.action)
+                         : keyItem.modState === 1 ? theme.mix(theme.action, theme.functionKey, 0.55)
                          : keyItem.isFunction ? (keyItem.pressed ? theme.functionKeyPressed : theme.functionKey)
                          : (keyItem.pressed ? theme.keyPressed : theme.key)
                 }
@@ -287,12 +334,22 @@ Rectangle {
                     anchors.centerIn: parent
                     visible: text !== ""
                     text: k.t === "char" ? keyboard.shifted(k.c)
-                        : k.t === "page" ? k.label
+                        : k.t === "tchar" ? keyboard.terminalLabel(k)
+                        : k.t === "page" || k.t === "mod" || k.t === "tkey" ? (k.label || "")
+                        : k.t === "caps" ? "Caps"
                         : k.t === "space" && controller.page === "letters" ? controller.languageName
                         : ""
-                    color: theme.text
-                    font.pixelSize: Math.round((k.t === "space" ? 15 : k.t === "page" ? 17 : 26) * keyboard.s)
-                    font.weight: k.t === "page" ? Font.Medium : Font.Normal
+                    color: keyItem.modState > 0 ? theme.actionText : theme.text
+                    font.pixelSize: Math.round((k.t === "space" ? 15 : k.t === "page" ? 17
+                                                : k.t === "tchar" ? 20 : keyboard.terminal ? 14 : 26) * keyboard.s)
+                    font.weight: k.t === "page" || k.t === "mod" || k.t === "tkey" || k.t === "caps" ? Font.Medium : Font.Normal
+                }
+                Text { // the shifted character, like on a real keyboard
+                    anchors { top: parent.top; left: parent.left; topMargin: Math.round(3 * keyboard.s); leftMargin: Math.round(7 * keyboard.s) }
+                    visible: k.t === "tchar" && !!k.s && k.s.toLowerCase() !== k.c
+                    text: k.s || ""
+                    color: theme.hint
+                    font.pixelSize: Math.round(12 * keyboard.s)
                 }
                 Text {
                     anchors { top: parent.top; right: parent.right; topMargin: Math.round(4 * keyboard.s); rightMargin: Math.round(8 * keyboard.s) }
@@ -303,17 +360,20 @@ Rectangle {
                 }
                 Image {
                     anchors.centerIn: parent
-                    readonly property string name: k.t === "backspace" ? "backspace"
+                    readonly property string name: k.t === "backspace" || k.name === "Backspace" ? "backspace"
+                        : k.name === "Enter" ? "enter"
+                        : k.name === "Up" ? "up" : k.name === "Down" ? "down"
+                        : k.name === "Left" ? "left" : k.name === "Right" ? "right"
                         : k.t === "shift" ? (controller.shiftState === 2 ? "shiftLock" : controller.shiftState === 1 ? "shiftOn" : "shift")
                         : k.t === "enter" ? "enter"
                         : k.t === "emoji" ? "emoji"
                         : k.t === "hide" ? "hide"
                         : k.t === "lang" ? "language" : ""
                     visible: name !== ""
-                    width: Math.round(26 * keyboard.s)
+                    width: Math.round((keyboard.terminal ? 22 : 26) * keyboard.s)
                     height: width
                     sourceSize: Qt.size(width * 2, height * 2)
-                    source: name !== "" ? Icons.url(name, k.t === "enter" ? theme.actionText : theme.text) : ""
+                    source: name !== "" ? Icons.url(name, keyItem.isEnter ? theme.actionText : theme.text) : ""
                 }
             }
         }
@@ -347,7 +407,7 @@ Rectangle {
             id: repeat
             interval: 50
             repeat: true
-            onTriggered: controller.backspace()
+            onTriggered: keyboard.repeatAction()
         }
     }
 
@@ -368,12 +428,20 @@ Rectangle {
         touch.current = { id: p.pointId, index: index, x: p.x, y: p.y, fired: false, popup: false };
         pressedIndex = index;
         const k = keys[index];
-        if (k.t === "backspace") {
-            controller.backspace();
+        if (k.t === "backspace" || (k.t === "tkey" && k.repeat)) {
+            // Repeating keys act on press, then again while held.
+            repeatAction = k.t === "backspace" ? () => controller.backspace() : () => controller.terminalKey(k.name);
+            repeatAction();
             touch.current.fired = true;
             repeatDelay.start();
         } else if (k.t === "shift") {
             controller.pressShift();
+            touch.current.fired = true;
+        } else if (k.t === "mod") {
+            controller.pressModifier(k.name);
+            touch.current.fired = true;
+        } else if (k.t === "caps") {
+            controller.toggleCapsLock();
             touch.current.fired = true;
         } else {
             longPress.start();
@@ -439,6 +507,8 @@ Rectangle {
             if (controller.page === "letters") controller.typeChar(k.c, c.x, c.y);
             else controller.typeChar(k.c);
             break;
+        case "tchar": controller.terminalChar(k.c, k.s); break;
+        case "tkey": controller.terminalKey(k.name); break;
         case "space": controller.space(); break;
         case "enter": controller.enter(); break;
         case "page": controller.page = k.to; break;
@@ -467,7 +537,7 @@ Rectangle {
     }
 
     function showPreview(k) {
-        if (!k || k.t !== "char") {
+        if (!k || (k.t !== "char" && k.t !== "tchar")) {
             preview.visible = false;
             return;
         }
@@ -478,7 +548,7 @@ Rectangle {
         preview.y = pos.y;
         preview.width = w;
         preview.height = h;
-        preview.label = shifted(k.c);
+        preview.label = k.t === "tchar" ? terminalLabel(k) : shifted(k.c);
         preview.visible = true;
     }
 
@@ -596,6 +666,7 @@ Rectangle {
                     { label: qsTr("Suggestions"), on: controller.showSuggestions, toggle: () => controller.showSuggestions = !controller.showSuggestions },
                     { label: qsTr("Double space types a period"), on: controller.doubleSpacePeriod, toggle: () => controller.doubleSpacePeriod = !controller.doubleSpacePeriod },
                     { label: qsTr("Split in landscape"), on: controller.splitKeyboard, toggle: () => controller.splitKeyboard = !controller.splitKeyboard },
+                    { label: qsTr("Terminal keys in terminals"), on: controller.autoTerminal, toggle: () => controller.autoTerminal = !controller.autoTerminal },
                 ].concat(controller.availableLanguages.map((l) => ({
                     label: l.name,
                     on: controller.languages.indexOf(l.code) >= 0,

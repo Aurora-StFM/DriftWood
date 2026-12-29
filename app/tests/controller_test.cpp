@@ -176,6 +176,52 @@ private Q_SLOTS:
         QCOMPARE(text(), QStringLiteral("Fordi "));
     }
 
+    void terminalTypesTextAndCombos()
+    {
+        m_kb->toggleTerminal();
+        QCOMPARE(m_kb->page(), QStringLiteral("terminal"));
+        QCOMPARE(m_kb->shiftState(), 0); // no auto capitals in terminals
+        m_kb->terminalChar(QStringLiteral("l"), QStringLiteral("L"));
+        m_kb->terminalChar(QStringLiteral("s"), QStringLiteral("S"));
+        m_kb->terminalKey(QStringLiteral("Space"));
+        m_kb->pressShift();
+        m_kb->terminalChar(QStringLiteral("1"), QStringLiteral("!"));
+        QCOMPARE(m_kb->shiftState(), 0); // one-shot
+        QCOMPARE(text(), QStringLiteral("ls !"));
+        QVERIFY(m_kb->suggestions().join(QString()).isEmpty());
+
+        m_kb->pressModifier(QStringLiteral("ctrl"));
+        QCOMPARE(m_kb->ctrlState(), 1);
+        m_kb->terminalChar(QStringLiteral("c"), QStringLiteral("C"));
+        QCOMPARE(m_kb->ctrlState(), 0);
+        m_kb->pressModifier(QStringLiteral("ctrl"));
+        m_kb->pressShift();
+        m_kb->terminalChar(QStringLiteral("v"), QStringLiteral("V"));
+        m_kb->terminalKey(QStringLiteral("Up"));
+        QCOMPARE(text(), QStringLiteral("ls ![Ctrl+C][Ctrl+Shift+V][Up]"));
+
+        m_kb->pressModifier(QStringLiteral("alt"));
+        m_kb->pressModifier(QStringLiteral("alt")); // double tap: locked
+        QCOMPARE(m_kb->altState(), 2);
+        m_kb->terminalKey(QStringLiteral("Left"));
+        m_kb->terminalKey(QStringLiteral("Left"));
+        QVERIFY(text().endsWith(QStringLiteral("[Alt+Left][Alt+Left]")));
+
+        m_kb->toggleTerminal();
+        QCOMPARE(m_kb->page(), QStringLiteral("letters"));
+        QCOMPARE(m_kb->altState(), 0); // modifiers don't leak out
+    }
+
+    void terminalFieldsSwitchByThemselves()
+    {
+        m_sink->setContentType(0, TextSink::PurposeTerminal);
+        QCoreApplication::processEvents();
+        QCOMPARE(m_kb->page(), QStringLiteral("terminal"));
+        m_sink->setContentType(0, TextSink::PurposeNormal);
+        QCoreApplication::processEvents();
+        QCOMPARE(m_kb->page(), QStringLiteral("letters"));
+    }
+
     void switchesLanguage()
     {
         m_kb->nextLanguage();

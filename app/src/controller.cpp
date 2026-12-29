@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "controller.h"
 
+#include "keys.h"
 #include "textsink.h"
 
 #include <QDir>
@@ -97,6 +98,7 @@ KeyboardController::KeyboardController(TextSink *sink, QSettings *settings, cons
     m_showSuggestions = m_settings->value(QStringLiteral("showSuggestions"), true).toBool();
     m_doubleSpacePeriod = m_settings->value(QStringLiteral("doubleSpacePeriod"), true).toBool();
     m_splitKeyboard = m_settings->value(QStringLiteral("splitKeyboard"), true).toBool();
+    m_autoTerminal = m_settings->value(QStringLiteral("autoTerminal"), true).toBool();
     for (const QString &code : m_settings->value(QStringLiteral("languages")).toStringList()) {
         if (findLanguage(code) && !m_languages.contains(code)) {
             m_languages << code;
@@ -320,6 +322,7 @@ void KeyboardController::save()
     m_settings->setValue(QStringLiteral("showSuggestions"), m_showSuggestions);
     m_settings->setValue(QStringLiteral("doubleSpacePeriod"), m_doubleSpacePeriod);
     m_settings->setValue(QStringLiteral("splitKeyboard"), m_splitKeyboard);
+    m_settings->setValue(QStringLiteral("autoTerminal"), m_autoTerminal);
     m_settings->setValue(QStringLiteral("languages"), m_languages);
     m_settings->setValue(QStringLiteral("language"), m_language);
     m_settings->sync();
@@ -358,6 +361,14 @@ void KeyboardController::setDoubleSpacePeriod(bool on)
 {
     if (m_doubleSpacePeriod != on) {
         m_doubleSpacePeriod = on;
+        save();
+    }
+}
+
+void KeyboardController::setAutoTerminal(bool on)
+{
+    if (m_autoTerminal != on) {
+        m_autoTerminal = on;
         save();
     }
 }
@@ -408,10 +419,150 @@ void KeyboardController::nextLanguage()
 
 void KeyboardController::setPage(const QString &page)
 {
-    if (m_page != page) {
-        m_page = page;
-        Q_EMIT pageChanged();
+    if (m_page == page) {
+        return;
     }
+    if (page == QLatin1String("terminal")) {
+        endWord(false, QString());
+        if (m_shift == 1) {
+            setShift(0, false);
+        }
+    } else if (m_page == QLatin1String("terminal")) {
+        m_ctrl = m_alt = m_meta = 0;
+        Q_EMIT modifiersChanged();
+    }
+    m_page = page;
+    Q_EMIT pageChanged();
+    if (page != QLatin1String("terminal")) {
+        afterEdit();
+    } else {
+        updateSuggestions();
+    }
+}
+
+// ---------------------------------------------------------------- terminal mode
+
+void KeyboardController::toggleTerminal()
+{
+    const bool on = m_page != QLatin1String("terminal");
+    m_terminalPinned = on;
+    setPage(on ? QStringLiteral("terminal") : QStringLiteral("letters"));
+}
+
+void KeyboardController::pressModifier(const QString &name)
+{
+    int *state = name == QLatin1String("ctrl") ? &m_ctrl
+        : name == QLatin1String("alt")         ? &m_alt
+        : name == QLatin1String("meta")        ? &m_meta
+                                               : nullptr;
+    if (!state) {
+        return;
+    }
+    const bool quick = m_lastModifier == name && m_lastModifierPress.isValid() && m_lastModifierPress.elapsed() < 400;
+    m_lastModifier = name;
+    m_lastModifierPress.start();
+    if (*state == 2) {
+        *state = 0;
+    } else if (*state == 1) {
+        *state = quick ? 2 : 0; // double tap locks
+    } else {
+        *state = 1;
+    }
+    Q_EMIT modifiersChanged();
+}
+
+void KeyboardController::releaseOneShotModifiers()
+{
+    bool changed = false;
+    for (int *state : {&m_ctrl, &m_alt, &m_meta}) {
+        if (*state == 1) {
+            *state = 0;
+            changed = true;
+        }
+    }
+    if (changed) {
+        Q_EMIT modifiersChanged();
+    }
+    if (m_shift == 1) {
+        setShift(0, false);
+    }
+}
+
+void KeyboardController::sendCombo(int key, unsigned keysym, const QString &keyLabel)
+{
+    QList<int> modifiers;
+    QStringList names;
+    if (m_ctrl) {
+        modifiers << KEY_LEFTCTRL;
+        names << QStringLiteral("Ctrl");
+    }
+    if (m_alt) {
+        modifiers << KEY_LEFTALT;
+        names << QStringLiteral("Alt");
+    }
+    if (m_meta) {
+        modifiers << KEY_LEFTMETA;
+        names << QStringLiteral("Meta");
+    }
+    if (m_shift) {
+        modifiers << KEY_LEFTSHIFT;
+        names << QStringLiteral("Shift");
+    }
+    names << keyLabel;
+    m_sink->sendKeyCombo(modifiers, key, keysym, names.join(QLatin1Char('+')));
+    releaseOneShotModifiers();
+}
+
+void KeyboardController::terminalChar(const QString &base, const QString &shifted)
+{
+    if (base.isEmpty()) {
+        return;
+    }
+    if (!anyModifier()) {
+        // Plain typing goes in as text, so it is right whatever keyboard
+        // layout Plasma uses.
+        QString text = base;
+        if (m_shift > 0) {
+            text = !shifted.isEmpty() ? shifted : base.toUpper();
+        }
+        commitText(text);
+        if (m_shift == 1) {
+            setShift(0, false);
+        }
+        return;
+    }
+    const int code = driftwood::keys::codeForChar(base.at(0));
+    if (!code) {
+        commitText(base);
+        releaseOneShotModifiers();
+        return;
+    }
+    sendCombo(code, base.at(0).toLower().unicode(), base.toUpper());
+}
+
+void KeyboardController::terminalKey(const QString &name)
+{
+    const auto *k = driftwood::keys::named(name);
+    if (!k) {
+        return;
+    }
+    if (!anyModifier() && !m_shift) {
+        if (name == QLatin1String("Space")) {
+            commitText(QStringLiteral(" "));
+            return;
+        }
+        if (name == QLatin1String("Backspace")) {
+            m_sink->sendKey(Qt::Key_Backspace);
+            m_before = chopGrapheme(m_before);
+            return;
+        }
+        if (name == QLatin1String("Enter")) {
+            m_sink->sendKey(Qt::Key_Return);
+            m_before += QLatin1Char('\n');
+            return;
+        }
+    }
+    sendCombo(k->code, k->keysym, name);
 }
 
 // ---------------------------------------------------------------- keys
@@ -632,6 +783,11 @@ void KeyboardController::pressShift()
     }
 }
 
+void KeyboardController::toggleCapsLock()
+{
+    setShift(m_shift == 2 ? 0 : 2, false);
+}
+
 void KeyboardController::hide()
 {
     endWord(false, QString());
@@ -698,7 +854,7 @@ void KeyboardController::updateSuggestions()
     bool pending = false;
     QString best;
 
-    driftwood::Engine *e = suggestionsEnabled() ? engine() : nullptr;
+    driftwood::Engine *e = suggestionsEnabled() && m_page != QLatin1String("terminal") ? engine() : nullptr;
     if (e) {
         std::vector<std::string> previous;
         bool sentenceStart = false;
@@ -764,7 +920,7 @@ void KeyboardController::setShift(int state, bool automatic)
 
 void KeyboardController::updateAutoShift()
 {
-    if (composing() || m_shift == 2) {
+    if (composing() || m_shift == 2 || m_page == QLatin1String("terminal")) {
         return;
     }
     const bool cap = capitalizationAllowed() && atSentenceStart();
@@ -802,10 +958,15 @@ void KeyboardController::onFieldChanged()
         case TextSink::PurposeDate:
         case TextSink::PurposeTime:
         case TextSink::PurposeDatetime:
-            setPage(QStringLiteral("symbols"));
+            if (!m_terminalPinned) {
+                setPage(QStringLiteral("symbols"));
+            }
+            break;
+        case TextSink::PurposeTerminal:
+            setPage(m_autoTerminal || m_terminalPinned ? QStringLiteral("terminal") : QStringLiteral("letters"));
             break;
         default:
-            setPage(QStringLiteral("letters"));
+            setPage(m_terminalPinned ? QStringLiteral("terminal") : QStringLiteral("letters"));
             break;
         }
     }

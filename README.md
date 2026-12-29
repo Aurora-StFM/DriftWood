@@ -16,6 +16,8 @@ tests and renders like the approved mockup in preview mode. See
 
 ![DriftWood in Breeze light](docs/screenshot-light.png)
 
+![Terminal mode](docs/screenshot-terminal.png)
+
 ## What it does
 
 - AOSP's tablet layout for Norwegian (with å, ø, æ) and English, symbol
@@ -30,15 +32,23 @@ tests and renders like the approved mockup in preview mode. See
   fields open the symbol page.
 - Split keyboard in landscape (T|Y, G|H, B|N, space bar on both sides),
   whole in portrait; a chin under the bottom row.
+- Terminal mode (the terminal button in the strip): a full tenkeyless
+  keyboard with Esc, F1–F12, Tab, arrows, Home/End/PgUp/PgDn, Ins/Del and
+  sticky Ctrl, Alt, Meta and Shift (tap for the next key, double-tap to
+  lock). Characters are typed as text, so they come out right whatever
+  keyboard layout Plasma uses; combinations like Ctrl+C go through KWin's
+  fake-input as real key presses. Fields that say they are terminals
+  (GTK/VTE terminals do) switch to it by themselves; the button pins it on
+  or off.
 - Settings (the gear): autocorrect, capitals, suggestions, double-space
-  period, split keyboard and languages. The globe (or a long press on space) switches
+  period, split keyboard, terminal mode in terminals, and languages. The globe (or a long press on space) switches
   language. Colours follow the Plasma colour scheme and accent.
 
 ## Installing on Plasma (Fedora)
 
 ```bash
 sudo dnf install cmake gcc-c++ make libicu-devel zlib-devel qt6-qtbase-devel qt6-qtbase-private-devel \
-    qt6-qtdeclarative-devel qt6-qtwayland-devel qt6-qtsvg wayland-devel wayland-protocols-devel libxkbcommon-devel
+    qt6-qtdeclarative-devel qt6-qtwayland-devel qt6-qtsvg wayland-devel wayland-protocols-devel plasma-wayland-protocols-devel libxkbcommon-devel
 cmake -S . -B build && cmake --build build -j$(nproc)
 build/app/driftwood-keyboard --preview      # try it in a window first
 sudo cmake --install build                  # into /usr/local
