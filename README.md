@@ -9,17 +9,52 @@ Made for touchscreen Linux devices first, the Surface Pro X with the
 [Surface Pro X Fedora kit](https://github.com/Aurora-StFM/surface-pro-x-fedora)
 and the bowshock images in particular.
 
-**Status:** the typing engine works (step 1 of the plan); the keyboard
-itself comes next. See [docs/Research.md](docs/Research.md) for the
-background and the plan.
+**Status:** first version of the keyboard, not yet tried on a device. The
+typing engine works and is tested; the keyboard app builds, passes its
+tests and renders like the approved mockup in preview mode. See
+[docs/Research.md](docs/Research.md) for the background and the plan.
+
+![DriftWood in Breeze light](docs/screenshot-light.png)
+
+## What it does
+
+- AOSP's tablet layout for Norwegian (with å, ø, æ) and English, symbol
+  pages, a small emoji page.
+- The word you type is underlined while the strip shows suggestions; space
+  or punctuation applies the autocorrection (in blue), and backspace right
+  after puts back what you typed.
+- Long-press a key for accents (and the top row's digits); slide to pick.
+- Capitals at the start of sentences, double-tap shift for caps lock, two
+  quick spaces type ". ", hold backspace to repeat.
+- No suggestions in password, number, address and terminal fields; number
+  fields open the symbol page.
+- Settings (the gear): autocorrect, capitals, suggestions, double-space
+  period and languages. The globe (or a long press on space) switches
+  language. Colours follow the Plasma colour scheme and accent.
+
+## Installing on Plasma (Fedora)
+
+```bash
+sudo dnf install cmake gcc-c++ make libicu-devel zlib-devel qt6-qtbase-devel qt6-qtbase-private-devel \
+    qt6-qtdeclarative-devel qt6-qtwayland-devel qt6-qtsvg wayland-devel wayland-protocols-devel libxkbcommon-devel
+cmake -S . -B build && cmake --build build -j$(nproc)
+build/app/driftwood-keyboard --preview      # try it in a window first
+sudo cmake --install build                  # into /usr/local
+```
+
+Then choose **DriftWood** in System Settings → Keyboard → Virtual Keyboard.
+KWin starts it; it appears when a text field gets focus (by touch, if
+KWin is set to show the keyboard for touch only). To remove it, choose
+another keyboard there and run `sudo xargs rm < build/install_manifest.txt`.
+
+Settings are kept in `~/.config/driftwood/keyboard.conf`. To see what the
+keyboard does, run `journalctl --user -b | grep -i driftwood`.
 
 ## Trying the engine
 
-On Fedora:
+After building:
 
 ```bash
-sudo dnf install cmake gcc-c++ make libicu-devel zlib-devel
-cmake -S . -B build && cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 build/engine/driftwood-suggest --layout nb build/dictionaries/main_nb.dict fprdi kjore datamskin
 ```
@@ -46,17 +81,25 @@ engine/src/        the API's implementation and the dictionary builder
 engine/tools/      driftwood-suggest, driftwood-mkdict
 engine/tests/      engine test (ctest)
 dictionaries/      AOSP word lists, built into dictionaries at build time
+app/src/           the keyboard: controller (typing logic), text sinks, startup
+app/src/wayland/   input-method-v1 and the input panel role (adapted from plasma-keyboard)
+app/qml/           the keyboard's look: layouts, keys, strip, popups, settings
+app/tests/         typing behaviour tests (ctest)
 ```
 
 DriftWood is GPL-3.0-or-later; the vendored LatinIME engine and word lists
-keep their Apache-2.0 licence.
+keep their Apache-2.0 licence. The Wayland files in `app/src/wayland/` are
+adapted from KDE's plasma-keyboard and keep their LGPL licences.
 
-## How it will work
+## How it works
 
 - KWin starts DriftWood as its input method (System Settings → Keyboard →
   Virtual Keyboard), and they talk over the input-method-v1 Wayland
   protocol, like Plasma's own keyboard.
 - The keyboard is Qt 6/QML. The engine is LatinIME's native code with a
   small C++ API instead of Android's Java bindings.
+- Apps without text-input (X11 apps) only get key presses from KWin, so
+  there the word is typed straight away and corrections replace it with
+  backspaces.
 - Swipe typing isn't part of open AOSP (it needs Google's library), so it
   isn't planned for the first versions.

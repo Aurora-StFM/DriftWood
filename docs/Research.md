@@ -90,6 +90,44 @@ branch `lineage-24.0`, Dec 2026) and KDE's plasma-keyboard
 - Touch-position correction (AOSP's per-row "sweet spots") isn't used yet;
   suggestions rely on key proximity and the dictionary.
 
+## Step 3: the keyboard (29 Dec 2026)
+
+Checked against plasma-keyboard master and KWin master (GitHub mirrors,
+29 Dec 2026):
+
+- KWin uses the **input region** of the panel surface as the keyboard's
+  window geometry (`InputPanelV1Window::resetPosition`: "maliit creates a
+  fullscreen overlay so use the input shape"), centres it and puts it at the
+  bottom of the work area. So DriftWood's window is taller than the keyboard
+  (room for key previews and accent popups) and sets its input region to
+  the keyboard with `QWindow::setMask`; plasma-keyboard does the same with
+  a full-screen window.
+- `delete_surrounding_text` and the surrounding text's cursor count
+  **bytes of UTF-8** (KWin passes them to text-input-v3). Matters for æ, ø,
+  å.
+- For apps with neither text-input-v2 nor v3 (X11 apps), KWin sends empty
+  surrounding text and the **Latin** hint and turns commits into fake key
+  presses; preedit doesn't reach them. DriftWood then types the word
+  straight away and replaces it with backspaces when correcting.
+- Keysyms (Backspace, Return, arrows) go through `zwp_input_method_context_v1.keysym`;
+  KWin forwards them as key presses. DriftWood doesn't need fake-input yet
+  (no Ctrl/Alt keys).
+- KDE's input panel and input-method wrappers are LGPL and adapted in
+  `app/src/wayland/`; `QWaylandWindow::setShellIntegration` needs Qt 6.5+.
+
+Done: layouts (nb, en, two symbol pages, emoji), the suggestion strip,
+composing with preedit, autocorrect on space and punctuation with undo on
+backspace, suggestion picks with AOSP's automatic space (punctuation swaps
+with it), auto-capitals, caps lock, double-space period, backspace repeat,
+long-press accents with sliding, key previews, nearest-key touch handling,
+fast typing with overlapping fingers, settings, colours from the Plasma
+colour scheme. Tests: `app/tests/controller_test.cpp`; preview mode
+(`--preview`, `--screenshot`) renders the QML without KWin.
+
+Not yet: tried on a device; resuming a word after the cursor moves back
+into it; learning new words; haptic/sound feedback; one-handed and
+floating modes; Ctrl/arrow keys.
+
 ## Plan
 
 1. **Engine library** (`engine/`): LatinIME's `native/jni/src` as a git
@@ -100,7 +138,7 @@ branch `lineage-24.0`, Dec 2026) and KDE's plasma-keyboard
    host (`driftwood-suggest main_en.dict "helo"`).
 2. **Dictionaries**: build `nb` and `en_GB`/`en_US` `.dict` files from the
    word lists with dicttool at build time.
-3. **Keyboard**: a Qt 6/QML input method for KWin (input-method-v1, panel
+3. **Keyboard** (first version done, see above): a Qt 6/QML input method for KWin (input-method-v1, panel
    surface, fake-input), with AOSP's layout and proportions, key preview
    popups, long-press alternatives, a suggestion strip, Norwegian and
    English layouts, and haptic/sound feedback. Wayland plumbing modelled on

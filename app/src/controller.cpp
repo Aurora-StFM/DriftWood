@@ -1,0 +1,815 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "controller.h"
+
+#include "textsink.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QLocale>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QTextBoundaryFinder>
+
+#include <algorithm>
+
+namespace {
+
+struct LanguageInfo {
+    const char *code;
+    const char *name;
+    const char *layout;
+};
+
+// Every language with a word list in dictionaries/source.
+const LanguageInfo kLanguages[] = {
+    {"nb", "Norsk", "nb"},
+    {"en_US", "English (US)", "en"},
+    {"en_GB", "English (UK)", "en"},
+};
+
+const LanguageInfo *findLanguage(const QString &code)
+{
+    for (const auto &l : kLanguages) {
+        if (code == QLatin1String(l.code)) {
+            return &l;
+        }
+    }
+    return nullptr;
+}
+
+QStringList defaultLanguages()
+{
+    const QString locale = QLocale::system().name();
+    if (locale.startsWith(QLatin1String("nb")) || locale.startsWith(QLatin1String("nn"))
+        || locale.startsWith(QLatin1String("no"))) {
+        return {QStringLiteral("nb"), QStringLiteral("en_US")};
+    }
+    if (locale == QLatin1String("en_GB")) {
+        return {QStringLiteral("en_GB")};
+    }
+    return {QStringLiteral("en_US")};
+}
+
+// Characters that end a word and may trigger the autocorrection (AOSP's
+// word separators, roughly). Others, like @ / # _, end it as typed.
+bool correctsBefore(const QString &ch)
+{
+    static const QString separators = QStringLiteral(" .,;:!?)]}\"»\n");
+    return ch.size() == 1 && separators.contains(ch);
+}
+
+// Punctuation that swaps places with a space the keyboard added itself:
+// "word |" + "." becomes "word. |", like AOSP's phantom space.
+bool swapsWithAutoSpace(const QString &ch)
+{
+    static const QString punctuation = QStringLiteral(".,;:!?");
+    return ch.size() == 1 && punctuation.contains(ch);
+}
+
+QString chopGrapheme(const QString &text)
+{
+    if (text.isEmpty()) {
+        return text;
+    }
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, text);
+    finder.toEnd();
+    const int previous = finder.toPreviousBoundary();
+    return text.left(previous < 0 ? 0 : previous);
+}
+
+char32_t firstCodePoint(const QString &text)
+{
+    const auto ucs4 = text.toUcs4();
+    return ucs4.isEmpty() ? 0 : char32_t(ucs4.first());
+}
+
+} // namespace
+
+KeyboardController::KeyboardController(TextSink *sink, QSettings *settings, const QStringList &dictionaryDirs,
+                                       QObject *parent)
+    : QObject(parent)
+    , m_sink(sink)
+    , m_settings(settings)
+    , m_dictionaryDirs(dictionaryDirs)
+{
+    m_autoCorrect = m_settings->value(QStringLiteral("autoCorrect"), true).toBool();
+    m_autoCapitalize = m_settings->value(QStringLiteral("autoCapitalize"), true).toBool();
+    m_showSuggestions = m_settings->value(QStringLiteral("showSuggestions"), true).toBool();
+    m_doubleSpacePeriod = m_settings->value(QStringLiteral("doubleSpacePeriod"), true).toBool();
+    for (const QString &code : m_settings->value(QStringLiteral("languages")).toStringList()) {
+        if (findLanguage(code) && !m_languages.contains(code)) {
+            m_languages << code;
+        }
+    }
+    if (m_languages.isEmpty()) {
+        m_languages = defaultLanguages();
+    }
+    m_language = m_settings->value(QStringLiteral("language")).toString();
+    if (!m_languages.contains(m_language)) {
+        m_language = m_languages.first();
+    }
+
+    // The app's answers arrive while we are still handling a key, so look
+    // at them once that is done.
+    connect(m_sink, &TextSink::activeChanged, this, &KeyboardController::onActiveChanged, Qt::QueuedConnection);
+    connect(m_sink, &TextSink::surroundingTextChanged, this, &KeyboardController::onSurroundingText, Qt::QueuedConnection);
+    connect(m_sink, &TextSink::contentTypeChanged, this, &KeyboardController::onFieldChanged, Qt::QueuedConnection);
+    connect(m_sink, &TextSink::resetRequested, this, [this] {
+        // The app finished the word itself (the user tapped elsewhere).
+        clearWord();
+        m_lastCorrection = {};
+        m_autoSpace = false;
+        m_before = m_sink->textBeforeCursor();
+        afterEdit();
+    }, Qt::QueuedConnection);
+
+    m_before = m_sink->textBeforeCursor();
+    updateAutoShift();
+}
+
+KeyboardController::~KeyboardController() = default;
+
+// ---------------------------------------------------------------- state
+
+QString KeyboardController::languageName() const
+{
+    const auto *l = findLanguage(m_language);
+    return l ? QString::fromUtf8(l->name) : m_language;
+}
+
+QString KeyboardController::layout() const
+{
+    const auto *l = findLanguage(m_language);
+    return l ? QString::fromLatin1(l->layout) : QStringLiteral("en");
+}
+
+bool KeyboardController::active() const
+{
+    return m_sink->active();
+}
+
+QVariantList KeyboardController::availableLanguages() const
+{
+    QVariantList list;
+    for (const auto &l : kLanguages) {
+        list << QVariantMap{{QStringLiteral("code"), QString::fromLatin1(l.code)},
+                            {QStringLiteral("name"), QString::fromUtf8(l.name)}};
+    }
+    return list;
+}
+
+bool KeyboardController::suggestionsEnabled() const
+{
+    if (!m_showSuggestions) {
+        return false;
+    }
+    switch (m_sink->purpose()) {
+    case TextSink::PurposeDigits:
+    case TextSink::PurposeNumber:
+    case TextSink::PurposePhone:
+    case TextSink::PurposeUrl:
+    case TextSink::PurposeEmail:
+    case TextSink::PurposePassword:
+    case TextSink::PurposeDate:
+    case TextSink::PurposeTime:
+    case TextSink::PurposeDatetime:
+    case TextSink::PurposeTerminal:
+        return false;
+    default:
+        break;
+    }
+    return !(m_sink->hint() & (TextSink::HintHiddenText | TextSink::HintSensitiveData));
+}
+
+bool KeyboardController::autoCorrectAllowed() const
+{
+    if (!m_autoCorrect || !suggestionsEnabled()) {
+        return false;
+    }
+    // An app that asks for completion but not correction means it.
+    const uint hint = m_sink->hint();
+    return !((hint & TextSink::HintAutoCompletion) && !(hint & TextSink::HintAutoCorrection));
+}
+
+bool KeyboardController::capitalizationAllowed() const
+{
+    if (!m_autoCapitalize) {
+        return false;
+    }
+    switch (m_sink->purpose()) {
+    case TextSink::PurposeNormal:
+    case TextSink::PurposeAlpha:
+    case TextSink::PurposeName:
+        break;
+    default:
+        return false;
+    }
+    const uint hint = m_sink->hint();
+    if (hint & (TextSink::HintLowercase | TextSink::HintHiddenText | TextSink::HintSensitiveData)) {
+        return false;
+    }
+    const uint smart = TextSink::HintAutoCompletion | TextSink::HintAutoCorrection | TextSink::HintAutoCapitalization;
+    // Apps that set the smart hints but leave out capitalization don't want it.
+    return !(hint & smart) || (hint & TextSink::HintAutoCapitalization);
+}
+
+bool KeyboardController::atSentenceStart() const
+{
+    int spaces = 0;
+    int i = int(m_before.size());
+    while (i > 0 && m_before.at(i - 1) == QLatin1Char(' ')) {
+        --i;
+        ++spaces;
+    }
+    if (i == 0) {
+        return true;
+    }
+    const QChar last = m_before.at(i - 1);
+    if (last == QLatin1Char('\n')) {
+        return true;
+    }
+    return spaces > 0 && (last == QLatin1Char('.') || last == QLatin1Char('!') || last == QLatin1Char('?'));
+}
+
+void KeyboardController::previousWords(std::vector<std::string> *words, bool *sentenceStart) const
+{
+    static const QRegularExpression whitespace(QStringLiteral("\\s+"));
+    static const QRegularExpression edges(QStringLiteral("^[^\\w'-]+|[^\\w'-]+$"),
+                                          QRegularExpression::UseUnicodePropertiesOption);
+    const QStringList tokens = m_before.split(whitespace, Qt::SkipEmptyParts);
+    QStringList found;
+    *sentenceStart = true;
+    for (int i = int(tokens.size()) - 1; i >= 0 && found.size() < 3; --i) {
+        const QString &token = tokens.at(i);
+        if (token.endsWith(QLatin1Char('.')) || token.endsWith(QLatin1Char('!')) || token.endsWith(QLatin1Char('?'))) {
+            break; // the previous sentence
+        }
+        QString w = token;
+        w.remove(edges);
+        if (w.isEmpty()) {
+            break;
+        }
+        found.prepend(w);
+        *sentenceStart = false;
+    }
+    for (const QString &w : found) {
+        words->push_back(w.toStdString());
+    }
+}
+
+driftwood::Engine *KeyboardController::engine()
+{
+    auto it = m_engines.find(m_language);
+    if (it != m_engines.end()) {
+        return it->second.get();
+    }
+    std::unique_ptr<driftwood::Engine> e;
+    const QString name = QStringLiteral("main_%1.dict").arg(m_language);
+    for (const QString &dir : m_dictionaryDirs) {
+        const QString path = QDir(dir).filePath(name);
+        if (QFileInfo(path).isDir()) {
+            auto candidate = std::make_unique<driftwood::Engine>();
+            if (candidate->openDictionary(QFile::encodeName(path).toStdString())) {
+                candidate->setBlockOffensiveWords(true);
+                if (!m_geometry.keys.empty()) {
+                    candidate->setKeyboard(m_geometry);
+                }
+                e = std::move(candidate);
+                break;
+            }
+        }
+    }
+    if (!e) {
+        qWarning("DriftWood: no dictionary %s in %s", qPrintable(name), qPrintable(m_dictionaryDirs.join(QLatin1Char(':'))));
+    }
+    auto *raw = e.get();
+    m_engines[m_language] = std::move(e); // remember misses too
+    return raw;
+}
+
+bool KeyboardController::hasDictionary(const QString &code)
+{
+    const QString saved = m_language;
+    m_language = code;
+    const bool found = engine();
+    m_language = saved;
+    return found;
+}
+
+QString KeyboardController::word() const
+{
+    QString w;
+    for (const auto &t : m_word) {
+        w += t.text;
+    }
+    return w;
+}
+
+bool KeyboardController::composingInApp() const
+{
+    return !m_sink->supportsComposing();
+}
+
+// ---------------------------------------------------------------- settings
+
+void KeyboardController::save()
+{
+    m_settings->setValue(QStringLiteral("autoCorrect"), m_autoCorrect);
+    m_settings->setValue(QStringLiteral("autoCapitalize"), m_autoCapitalize);
+    m_settings->setValue(QStringLiteral("showSuggestions"), m_showSuggestions);
+    m_settings->setValue(QStringLiteral("doubleSpacePeriod"), m_doubleSpacePeriod);
+    m_settings->setValue(QStringLiteral("languages"), m_languages);
+    m_settings->setValue(QStringLiteral("language"), m_language);
+    m_settings->sync();
+    Q_EMIT settingsChanged();
+}
+
+void KeyboardController::setAutoCorrect(bool on)
+{
+    if (m_autoCorrect != on) {
+        m_autoCorrect = on;
+        save();
+        updateSuggestions();
+    }
+}
+
+void KeyboardController::setAutoCapitalize(bool on)
+{
+    if (m_autoCapitalize != on) {
+        m_autoCapitalize = on;
+        save();
+        updateAutoShift();
+    }
+}
+
+void KeyboardController::setShowSuggestions(bool on)
+{
+    if (m_showSuggestions != on) {
+        m_showSuggestions = on;
+        save();
+        Q_EMIT fieldChanged();
+        updateSuggestions();
+    }
+}
+
+void KeyboardController::setDoubleSpacePeriod(bool on)
+{
+    if (m_doubleSpacePeriod != on) {
+        m_doubleSpacePeriod = on;
+        save();
+    }
+}
+
+void KeyboardController::setLanguages(const QStringList &languages)
+{
+    QStringList valid;
+    for (const QString &code : languages) {
+        if (findLanguage(code) && !valid.contains(code)) {
+            valid << code;
+        }
+    }
+    if (valid.isEmpty() || valid == m_languages) {
+        return;
+    }
+    m_languages = valid;
+    if (!m_languages.contains(m_language)) {
+        setLanguage(m_languages.first());
+    }
+    save();
+}
+
+void KeyboardController::setLanguage(const QString &code)
+{
+    if (!findLanguage(code) || code == m_language) {
+        return;
+    }
+    endWord(false, QString());
+    m_language = code;
+    save();
+    Q_EMIT languageChanged();
+    afterEdit();
+}
+
+void KeyboardController::nextLanguage()
+{
+    const int i = int(m_languages.indexOf(m_language));
+    setLanguage(m_languages.at((i + 1) % m_languages.size()));
+}
+
+void KeyboardController::setPage(const QString &page)
+{
+    if (m_page != page) {
+        m_page = page;
+        Q_EMIT pageChanged();
+    }
+}
+
+// ---------------------------------------------------------------- keys
+
+void KeyboardController::setKeys(const QVariantList &keys, int width, int height)
+{
+    driftwood::KeyboardGeometry g;
+    g.width = width;
+    g.height = height;
+    std::map<int, int> widths, heights;
+    for (const QVariant &v : keys) {
+        const QVariantMap m = v.toMap();
+        driftwood::Key k;
+        k.codePoint = firstCodePoint(m.value(QStringLiteral("c")).toString().toLower());
+        k.x = qRound(m.value(QStringLiteral("x")).toReal());
+        k.y = qRound(m.value(QStringLiteral("y")).toReal());
+        k.width = qRound(m.value(QStringLiteral("w")).toReal());
+        k.height = qRound(m.value(QStringLiteral("h")).toReal());
+        if (!k.codePoint || k.width <= 0 || k.height <= 0) {
+            continue;
+        }
+        ++widths[k.width];
+        ++heights[k.height];
+        g.keys.push_back(k);
+    }
+    if (g.keys.empty()) {
+        return;
+    }
+    auto mostCommon = [](const std::map<int, int> &counts) {
+        return std::max_element(counts.begin(), counts.end(),
+                                [](const auto &a, const auto &b) { return a.second < b.second; })->first;
+    };
+    g.mostCommonKeyWidth = mostCommon(widths);
+    g.mostCommonKeyHeight = mostCommon(heights);
+    m_geometry = g;
+    for (auto &entry : m_engines) {
+        if (entry.second) {
+            entry.second->setKeyboard(m_geometry);
+        }
+    }
+}
+
+void KeyboardController::typeChar(const QString &base, qreal x, qreal y)
+{
+    if (base.isEmpty()) {
+        return;
+    }
+    m_typedInField = true;
+    m_lastSpace.invalidate();
+
+    QString text = base;
+    if (m_shift > 0) {
+        const QString upper = base.toUpper();
+        if (upper.size() == base.size()) { // keep ß rather than "SS"
+            text = upper;
+        }
+    }
+    const bool letter = text.at(0).isLetter() || text.at(0).isMark();
+    const bool wordChar = letter
+        || (composing() && (text == QLatin1String("'") || text == QStringLiteral("’") || text == QLatin1String("-")));
+    if (letter && m_shift == 1) {
+        setShift(0, false);
+    }
+
+    if (wordChar && suggestionsEnabled() && engine()) {
+        m_autoSpace = false;
+        m_lastCorrection = {};
+        Typed t;
+        t.text = text;
+        t.tap.codePoint = firstCodePoint(base.toLower());
+        t.tap.x = x < 0 ? -1 : qRound(x);
+        t.tap.y = y < 0 ? -1 : qRound(y);
+        m_word.push_back(t);
+        if (composingInApp()) {
+            commitText(text);
+        } else {
+            m_sink->setPreedit(word());
+        }
+        updateSuggestions();
+        return;
+    }
+
+    if (composing()) {
+        endWord(correctsBefore(text), text);
+        m_autoSpace = false;
+    } else if (m_autoSpace && swapsWithAutoSpace(text) && m_before.endsWith(QLatin1Char(' '))) {
+        deleteText(QStringLiteral(" "));
+        commitText(text + QLatin1Char(' '));
+        m_lastCorrection = {};
+    } else {
+        commitText(text);
+        m_autoSpace = false;
+        m_lastCorrection = {};
+    }
+    afterEdit();
+}
+
+void KeyboardController::space()
+{
+    m_typedInField = true;
+    if (composing()) {
+        endWord(true, QStringLiteral(" "));
+        m_autoSpace = false;
+        m_spaceAfterWord = true;
+        m_lastSpace.start();
+    } else if (m_autoSpace) {
+        // The space is already there.
+        m_autoSpace = false;
+        m_spaceAfterWord = true;
+        m_lastSpace.start();
+    } else if (m_doubleSpacePeriod && m_spaceAfterWord && m_lastSpace.isValid() && m_lastSpace.elapsed() < 1200
+               && m_before.size() >= 2 && m_before.endsWith(QLatin1Char(' '))
+               && m_before.at(m_before.size() - 2).isLetterOrNumber()) {
+        // Two quick spaces after a word: ". "
+        deleteText(QStringLiteral(" "));
+        commitText(QStringLiteral(". "));
+        m_lastSpace.invalidate();
+        m_lastCorrection = {};
+    } else {
+        m_spaceAfterWord = !m_before.isEmpty() && m_before.back().isLetterOrNumber();
+        commitText(QStringLiteral(" "));
+        m_lastSpace.start();
+        m_lastCorrection = {};
+    }
+    afterEdit();
+}
+
+void KeyboardController::backspace()
+{
+    m_lastSpace.invalidate();
+    if (composing()) {
+        m_word.pop_back();
+        if (composingInApp()) {
+            m_sink->sendKey(Qt::Key_Backspace);
+            m_before = chopGrapheme(m_before);
+        } else {
+            m_sink->setPreedit(word());
+        }
+        if (!composing()) {
+            afterEdit();
+        } else {
+            updateSuggestions();
+        }
+        return;
+    }
+    const Correction c = m_lastCorrection;
+    m_lastCorrection = {};
+    if (c.valid() && m_before.endsWith(c.corrected + c.separator)) {
+        // Undo the autocorrection, like AOSP.
+        deleteText(c.corrected + c.separator);
+        commitText(c.original + c.separator);
+        afterEdit();
+        return;
+    }
+    m_autoSpace = false;
+    m_sink->sendKey(Qt::Key_Backspace);
+    m_before = chopGrapheme(m_before);
+    afterEdit();
+}
+
+void KeyboardController::enter()
+{
+    m_typedInField = true;
+    m_lastSpace.invalidate();
+    if (composing()) {
+        endWord(true, QString());
+    } else if (m_autoSpace && m_before.endsWith(QLatin1Char(' '))) {
+        deleteText(QStringLiteral(" "));
+    }
+    m_autoSpace = false;
+    m_lastCorrection = {};
+    m_sink->sendKey(Qt::Key_Return);
+    m_before += QLatin1Char('\n');
+    afterEdit();
+}
+
+void KeyboardController::pickSuggestion(int slot)
+{
+    if (slot < 0 || slot >= m_slots.size() || m_slots.at(slot).isEmpty()) {
+        return;
+    }
+    m_typedInField = true;
+    m_lastSpace.invalidate();
+    const QString chosen = m_slots.at(slot);
+    if (composing()) {
+        const QString typed = word();
+        if (composingInApp()) {
+            if (chosen != typed) {
+                deleteText(typed);
+                commitText(chosen + QLatin1Char(' '));
+            } else {
+                commitText(QStringLiteral(" "));
+            }
+        } else {
+            commitText(chosen + QLatin1Char(' '));
+        }
+        clearWord();
+    } else {
+        commitText(chosen + QLatin1Char(' '));
+    }
+    m_autoSpace = true;
+    m_lastCorrection = {};
+    afterEdit();
+}
+
+void KeyboardController::pressShift()
+{
+    const bool quick = m_lastShiftPress.isValid() && m_lastShiftPress.elapsed() < 400;
+    m_lastShiftPress.start();
+    if (m_shift == 2) {
+        setShift(0, false);
+    } else if (m_shift == 1 && quick && !m_shiftAuto) {
+        setShift(2, false); // double tap: caps lock
+    } else if (m_shift == 1) {
+        setShift(0, false);
+    } else {
+        setShift(1, false);
+    }
+}
+
+void KeyboardController::hide()
+{
+    endWord(false, QString());
+    afterEdit();
+    Q_EMIT hideRequested();
+}
+
+// ---------------------------------------------------------------- editing
+
+void KeyboardController::commitText(const QString &text)
+{
+    m_sink->commit(text);
+    m_before += text;
+}
+
+void KeyboardController::deleteText(const QString &text)
+{
+    m_sink->deleteBefore(text);
+    if (m_before.endsWith(text)) {
+        m_before.chop(text.size());
+    }
+}
+
+void KeyboardController::endWord(bool allowCorrection, const QString &separator)
+{
+    if (!composing()) {
+        if (!separator.isEmpty()) {
+            commitText(separator);
+        }
+        return;
+    }
+    const QString typed = word();
+    const QString out = (allowCorrection && m_autoCorrectPending && !m_best.isEmpty()) ? m_best : typed;
+    if (composingInApp()) {
+        if (out != typed) {
+            deleteText(typed);
+            commitText(out + separator);
+        } else if (!separator.isEmpty()) {
+            commitText(separator);
+        }
+    } else {
+        commitText(out + separator);
+    }
+    m_lastCorrection = out != typed ? Correction{typed, out, separator} : Correction{};
+    clearWord();
+}
+
+void KeyboardController::clearWord()
+{
+    m_word.clear();
+    m_best.clear();
+    m_autoCorrectPending = false;
+}
+
+void KeyboardController::afterEdit()
+{
+    updateAutoShift();
+    updateSuggestions();
+}
+
+void KeyboardController::updateSuggestions()
+{
+    QStringList slotTexts{QString(), QString(), QString()};
+    bool pending = false;
+    QString best;
+
+    driftwood::Engine *e = suggestionsEnabled() ? engine() : nullptr;
+    if (e) {
+        std::vector<std::string> previous;
+        bool sentenceStart = false;
+        previousWords(&previous, &sentenceStart);
+        if (composing()) {
+            std::vector<driftwood::Tap> taps;
+            for (const auto &t : m_word) {
+                taps.push_back(t.tap);
+            }
+            const driftwood::Result result = e->suggest(taps, previous, sentenceStart);
+            const QString typed = word();
+            const bool allCaps = typed.size() > 1 && typed == typed.toUpper() && typed != typed.toLower();
+            const bool firstCap = typed.at(0).isUpper();
+            QStringList candidates;
+            for (const auto &s : result.suggestions) {
+                QString w = QString::fromStdString(s.word);
+                if (allCaps) {
+                    w = w.toUpper();
+                } else if (firstCap && !w.isEmpty()) {
+                    w[0] = w.at(0).toUpper();
+                }
+                if (w != typed && !candidates.contains(w)) {
+                    candidates << w;
+                }
+            }
+            pending = autoCorrectAllowed() && result.autoCorrect && !allCaps && !candidates.isEmpty()
+                && !result.suggestions.empty() && candidates.first().compare(QString::fromStdString(result.suggestions.front().word), Qt::CaseInsensitive) == 0;
+            if (pending) {
+                best = candidates.first();
+                slotTexts = {typed, candidates.value(0), candidates.value(1)};
+            } else {
+                slotTexts = {candidates.value(0), typed, candidates.value(1)};
+            }
+        } else {
+            const auto predictions = e->predict(previous, sentenceStart);
+            QStringList words;
+            for (const auto &s : predictions) {
+                if (words.size() == 3) {
+                    break;
+                }
+                words << QString::fromStdString(s.word);
+            }
+            slotTexts = {words.value(1), words.value(0), words.value(2)};
+        }
+    }
+
+    if (slotTexts != m_slots || pending != m_autoCorrectPending || best != m_best) {
+        m_slots = slotTexts;
+        m_autoCorrectPending = pending;
+        m_best = best;
+    }
+    Q_EMIT suggestionsChanged();
+}
+
+void KeyboardController::setShift(int state, bool automatic)
+{
+    m_shiftAuto = automatic && state == 1;
+    if (m_shift != state) {
+        m_shift = state;
+        Q_EMIT shiftStateChanged();
+    }
+}
+
+void KeyboardController::updateAutoShift()
+{
+    if (composing() || m_shift == 2) {
+        return;
+    }
+    const bool cap = capitalizationAllowed() && atSentenceStart();
+    if (cap && m_shift == 0) {
+        setShift(1, true);
+    } else if (!cap && m_shift == 1 && m_shiftAuto) {
+        setShift(0, false);
+    }
+}
+
+// ---------------------------------------------------------------- the app
+
+void KeyboardController::onActiveChanged()
+{
+    clearWord();
+    m_lastCorrection = {};
+    m_autoSpace = false;
+    m_lastSpace.invalidate();
+    m_typedInField = false;
+    m_before = m_sink->textBeforeCursor();
+    if (m_shift != 2) {
+        setShift(0, false);
+    }
+    onFieldChanged();
+    Q_EMIT activeChanged();
+}
+
+void KeyboardController::onFieldChanged()
+{
+    if (!m_typedInField) {
+        switch (m_sink->purpose()) {
+        case TextSink::PurposeDigits:
+        case TextSink::PurposeNumber:
+        case TextSink::PurposePhone:
+        case TextSink::PurposeDate:
+        case TextSink::PurposeTime:
+        case TextSink::PurposeDatetime:
+            setPage(QStringLiteral("symbols"));
+            break;
+        default:
+            setPage(QStringLiteral("letters"));
+            break;
+        }
+    }
+    Q_EMIT fieldChanged();
+    afterEdit();
+}
+
+void KeyboardController::onSurroundingText()
+{
+    if (!m_sink->supportsComposing()) {
+        return; // only fake keys: our own record is all there is
+    }
+    m_before = m_sink->textBeforeCursor();
+    if (!composing()) {
+        afterEdit();
+    }
+}

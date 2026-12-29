@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DriftWood
+Comment=On-screen keyboard with AOSP's layout and suggestions
+Exec=driftwood-keyboard
+Icon=input-keyboard-virtual
+NoDisplay=true
+# Lists DriftWood under System Settings > Keyboard > Virtual Keyboard.
+X-KDE-Wayland-VirtualKeyboard=true

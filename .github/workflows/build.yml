@@ -9,14 +9,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
-        run: dnf -y install cmake gcc-c++ make libicu-devel zlib-devel
+        run: >
+          dnf -y install cmake gcc-c++ make libicu-devel zlib-devel
+          qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel
+          qt6-qtwayland-devel qt6-qtsvg wayland-devel wayland-protocols-devel
+          libxkbcommon-devel google-noto-sans-fonts
       - name: Build
         run: |
           cmake -S . -B build
           cmake --build build -j"$(nproc)"
       - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure
       - name: Try a few words
         run: |
           build/engine/driftwood-suggest --layout nb build/dictionaries/main_nb.dict fprdi kjore datamskin
           build/engine/driftwood-suggest build/dictionaries/main_en_US.dict teh recieve im
+      - name: Screenshot the keyboard
+        env:
+          QT_QPA_PLATFORM: offscreen
+          LANG: nb_NO.UTF-8
+        run: |
+          build/app/driftwood-keyboard --preview --theme light --type "jeg kommer ikke i dag, fprdi" --screenshot light.png
+          build/app/driftwood-keyboard --preview --theme dark --type "hei" --screenshot dark.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: "*.png"

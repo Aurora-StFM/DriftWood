@@ -1,0 +1,589 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The keyboard: suggestion strip on top, four rows of keys below, laid out
+// in key units like AOSP's tablet keyboard. One touch area handles all
+// keys, so a touch between keys goes to the nearest one, a finger can slide
+// to another key before lifting, and a long press opens the accent popup.
+import QtQuick
+
+import "layouts.js" as Layouts
+import "icons.js" as Icons
+
+Rectangle {
+    id: keyboard
+
+    property real s: 1
+    property real keyHeight: 66
+    property Theme theme
+    property Item popupLayer
+
+    readonly property real padX: Math.round(10 * s)
+    readonly property real stripHeight: Math.round(52 * s)
+    readonly property real rowGap: Math.round(9 * s)
+    readonly property real keyGap: Math.round(8 * s)
+    readonly property real padBottom: Math.round(12 * s)
+    readonly property real radius8: Math.round(8 * s)
+
+    property var keys: []
+    property int pressedIndex: -1
+    property bool settingsOpen: false
+
+    color: theme.keyboardBackground
+    height: stripHeight + 4 * keyHeight + 3 * rowGap + padBottom
+
+    // ------------------------------------------------------------ layout
+
+    function relayout() {
+        if (width <= 0) {
+            return;
+        }
+        const rows = Layouts.rows(controller.page, controller.layout);
+        const available = width - 2 * padX;
+        const first = rows[0];
+        let units = 0;
+        for (const k of first) units += k.u;
+        const unit = (available - (first.length - 1) * keyGap) / units;
+
+        const list = [];
+        for (let r = 0; r < rows.length; ++r) {
+            let x = padX;
+            const row = rows[r];
+            for (let i = 0; i < row.length; ++i) {
+                const k = row[i];
+                // The last key in a row reaches the right edge exactly.
+                const w = i === row.length - 1 ? padX + available - x : k.u * unit + (k.u - 1) * keyGap;
+                if (k.t !== "gap") {
+                    list.push(Object.assign({}, k, {
+                        x: x, y: r * (keyHeight + rowGap), w: w, h: keyHeight,
+                    }));
+                }
+                x += w + keyGap;
+            }
+        }
+        keys = list;
+
+        if (controller.page === "letters") {
+            const letters = [];
+            for (const k of list) {
+                if (k.t === "char") letters.push({ c: k.c, x: k.x, y: k.y, w: k.w, h: k.h });
+            }
+            controller.setKeys(letters, Math.round(width), Math.round(keysArea.height));
+        }
+    }
+
+    onWidthChanged: relayout()
+    onKeyHeightChanged: relayout()
+    Component.onCompleted: relayout()
+    Connections {
+        target: controller
+        function onPageChanged() { keyboard.relayout(); }
+        function onLanguageChanged() { keyboard.relayout(); }
+        function onActiveChanged() { keyboard.settingsOpen = false; }
+    }
+
+    function shifted(c) {
+        if (controller.shiftState === 0 || controller.page !== "letters") return c;
+        const upper = c.toUpperCase();
+        return upper.length === c.length ? upper : c;
+    }
+
+    function keyAt(x, y) {
+        let best = -1, bestDistance = Infinity;
+        for (let i = 0; i < keys.length; ++i) {
+            const k = keys[i];
+            const dx = Math.max(k.x - x, 0, x - (k.x + k.w));
+            const dy = Math.max(k.y - y, 0, y - (k.y + k.h));
+            const d = dx * dx + dy * dy;
+            if (d < bestDistance) {
+                bestDistance = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    // ------------------------------------------------------------ suggestion strip
+
+    Item {
+        id: strip
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: padX; rightMargin: padX }
+        height: stripHeight
+
+        StripButton {
+            id: settingsButton
+            anchors.left: parent.left
+            icon: keyboard.settingsOpen ? "close" : "settings"
+            onClicked: keyboard.settingsOpen = !keyboard.settingsOpen
+        }
+
+        Row {
+            anchors { left: settingsButton.right; right: languageButton.left; verticalCenter: parent.verticalCenter }
+            visible: controller.suggestionsEnabled && !keyboard.settingsOpen
+            Repeater {
+                model: 3
+                Item {
+                    required property int index
+                    width: parent.width / 3
+                    height: Math.round(44 * keyboard.s)
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: Math.round(2 * keyboard.s)
+                        radius: keyboard.radius8
+                        color: theme.keyPressed
+                        opacity: slotArea.pressed && label.text !== "" ? 0.6 : 0
+                    }
+                    Text {
+                        id: label
+                        anchors.fill: parent
+                        anchors.leftMargin: Math.round(8 * keyboard.s)
+                        anchors.rightMargin: Math.round(8 * keyboard.s)
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        text: controller.suggestions[index] || ""
+                        font.pixelSize: Math.round(18 * keyboard.s)
+                        font.bold: index === 1 && controller.composing
+                        color: index === 1 && controller.autoCorrectPending ? theme.suggestionAccent : theme.text
+                    }
+                    Rectangle {
+                        visible: index > 0
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 1
+                        height: Math.round(26 * keyboard.s)
+                        color: theme.divider
+                    }
+                    MouseArea {
+                        id: slotArea
+                        anchors.fill: parent
+                        onClicked: controller.pickSuggestion(index)
+                    }
+                }
+            }
+        }
+
+        Text {
+            anchors.centerIn: parent
+            visible: keyboard.settingsOpen
+            text: "DriftWood"
+            font.pixelSize: Math.round(18 * keyboard.s)
+            font.bold: true
+            color: theme.text
+        }
+
+        StripButton {
+            id: languageButton
+            anchors.right: parent.right
+            icon: "language"
+            visible: controller.languages.length > 1
+            onClicked: controller.nextLanguage()
+        }
+    }
+
+    component StripButton: Item {
+        id: button
+        property string icon
+        signal clicked
+        width: Math.round(52 * keyboard.s)
+        height: Math.round(44 * keyboard.s)
+        anchors.verticalCenter: parent.verticalCenter
+        Rectangle {
+            anchors.fill: parent
+            radius: keyboard.radius8
+            color: theme.keyPressed
+            opacity: buttonArea.pressed ? 0.6 : 0
+        }
+        Image {
+            anchors.centerIn: parent
+            width: Math.round(22 * keyboard.s)
+            height: width
+            sourceSize: Qt.size(width * 2, height * 2)
+            source: Icons.url(button.icon, theme.icon)
+        }
+        MouseArea {
+            id: buttonArea
+            anchors.fill: parent
+            onClicked: button.clicked()
+        }
+    }
+
+    // ------------------------------------------------------------ keys
+
+    Item {
+        id: keysArea
+        anchors { left: parent.left; right: parent.right; top: strip.bottom }
+        height: 4 * keyHeight + 3 * rowGap
+
+        Repeater {
+            model: keyboard.keys
+            Item {
+                id: keyItem
+                required property var modelData
+                required property int index
+                readonly property var k: modelData
+                readonly property bool pressed: index === keyboard.pressedIndex
+                readonly property bool isFunction: ["backspace", "shift", "page", "emoji", "hide", "lang"].indexOf(k.t) >= 0
+                x: k.x
+                y: k.y
+                width: k.w
+                height: k.h
+
+                Rectangle { // AOSP-like soft edge under the key
+                    anchors.fill: parent
+                    anchors.topMargin: 1
+                    anchors.bottomMargin: -1
+                    radius: keyboard.radius8
+                    color: theme.shadow
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    radius: keyboard.radius8
+                    color: k.t === "enter" ? (keyItem.pressed ? theme.actionPressed : theme.action)
+                         : keyItem.isFunction ? (keyItem.pressed ? theme.functionKeyPressed : theme.functionKey)
+                         : (keyItem.pressed ? theme.keyPressed : theme.key)
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: text !== ""
+                    text: k.t === "char" ? keyboard.shifted(k.c)
+                        : k.t === "page" ? k.label
+                        : k.t === "space" && controller.page === "letters" ? controller.languageName
+                        : ""
+                    color: theme.text
+                    font.pixelSize: Math.round((k.t === "space" ? 15 : k.t === "page" ? 17 : 26) * keyboard.s)
+                    font.weight: k.t === "page" ? Font.Medium : Font.Normal
+                }
+                Text {
+                    anchors { top: parent.top; right: parent.right; topMargin: Math.round(4 * keyboard.s); rightMargin: Math.round(8 * keyboard.s) }
+                    visible: !!k.hint && controller.page === "letters"
+                    text: k.hint || ""
+                    color: theme.hint
+                    font.pixelSize: Math.round(12 * keyboard.s)
+                }
+                Image {
+                    anchors.centerIn: parent
+                    readonly property string name: k.t === "backspace" ? "backspace"
+                        : k.t === "shift" ? (controller.shiftState === 2 ? "shiftLock" : controller.shiftState === 1 ? "shiftOn" : "shift")
+                        : k.t === "enter" ? "enter"
+                        : k.t === "emoji" ? "emoji"
+                        : k.t === "hide" ? "hide"
+                        : k.t === "lang" ? "language" : ""
+                    visible: name !== ""
+                    width: Math.round(26 * keyboard.s)
+                    height: width
+                    sourceSize: Qt.size(width * 2, height * 2)
+                    source: name !== "" ? Icons.url(name, k.t === "enter" ? theme.actionText : theme.text) : ""
+                }
+            }
+        }
+
+        MultiPointTouchArea {
+            id: touch
+            anchors.fill: parent
+            mouseEnabled: true
+            maximumTouchPoints: 5
+
+            // The finger on a key that hasn't typed yet.
+            property var current: null
+
+            onPressed: (points) => { for (const p of points) keyboard.press(p); }
+            onUpdated: (points) => { for (const p of points) keyboard.move(p); }
+            onReleased: (points) => { for (const p of points) keyboard.release(p); }
+            onCanceled: (points) => keyboard.cancel()
+        }
+
+        Timer {
+            id: longPress
+            interval: 350
+            onTriggered: keyboard.longPressed()
+        }
+        Timer {
+            id: repeatDelay
+            interval: 400
+            onTriggered: repeat.start()
+        }
+        Timer {
+            id: repeat
+            interval: 50
+            repeat: true
+            onTriggered: controller.backspace()
+        }
+    }
+
+    // ------------------------------------------------------------ touch handling
+
+    function press(p) {
+        // Fast typing: a new finger lands before the last one lifted.
+        const c = touch.current;
+        if (c && !c.fired && !c.popup) {
+            fire(c);
+        }
+        stopTimers();
+        const index = keyAt(p.x, p.y);
+        if (index < 0) {
+            touch.current = null;
+            return;
+        }
+        touch.current = { id: p.pointId, index: index, x: p.x, y: p.y, fired: false, popup: false };
+        pressedIndex = index;
+        const k = keys[index];
+        if (k.t === "backspace") {
+            controller.backspace();
+            touch.current.fired = true;
+            repeatDelay.start();
+        } else if (k.t === "shift") {
+            controller.pressShift();
+            touch.current.fired = true;
+        } else {
+            longPress.start();
+        }
+        showPreview(k);
+    }
+
+    function move(p) {
+        const c = touch.current;
+        if (!c || c.id !== p.pointId) return;
+        c.x = p.x;
+        c.y = p.y;
+        if (c.popup) {
+            accentPopup.select(keysArea.mapToItem(accentPopup, p.x, p.y).x);
+            return;
+        }
+        if (c.fired) return;
+        const index = keyAt(p.x, p.y);
+        if (index !== c.index) { // slid to another key
+            c.index = index;
+            pressedIndex = index;
+            showPreview(keys[index]);
+            longPress.restart();
+        }
+    }
+
+    function release(p) {
+        const c = touch.current;
+        if (!c || c.id !== p.pointId) return;
+        stopTimers();
+        if (c.popup) {
+            const chosen = accentPopup.chosen();
+            if (chosen !== "") controller.typeChar(chosen);
+        } else if (!c.fired) {
+            fire(c);
+        }
+        finish();
+    }
+
+    function cancel() {
+        stopTimers();
+        finish();
+    }
+
+    function finish() {
+        touch.current = null;
+        pressedIndex = -1;
+        preview.visible = false;
+        accentPopup.visible = false;
+    }
+
+    function stopTimers() {
+        longPress.stop();
+        repeatDelay.stop();
+        repeat.stop();
+    }
+
+    function fire(c) {
+        const k = keys[c.index];
+        c.fired = true;
+        switch (k.t) {
+        case "char":
+            if (controller.page === "letters") controller.typeChar(k.c, c.x, c.y);
+            else controller.typeChar(k.c);
+            break;
+        case "space": controller.space(); break;
+        case "enter": controller.enter(); break;
+        case "page": controller.page = k.to; break;
+        case "emoji": controller.page = "emoji"; break;
+        case "hide": controller.hide(); break;
+        case "lang": controller.nextLanguage(); break;
+        }
+        preview.visible = false;
+    }
+
+    function longPressed() {
+        const c = touch.current;
+        if (!c || c.fired) return;
+        const k = keys[c.index];
+        if (k.t === "space" && controller.languages.length > 1) {
+            controller.nextLanguage();
+            c.fired = true;
+            return;
+        }
+        if (k.t !== "char") return;
+        const alternatives = Layouts.alternatives(k.c, controller.layout);
+        if (alternatives.length === 0) return;
+        c.popup = true;
+        preview.visible = false;
+        accentPopup.open(k, alternatives.map(shifted));
+    }
+
+    function showPreview(k) {
+        if (!k || k.t !== "char") {
+            preview.visible = false;
+            return;
+        }
+        const w = k.w + Math.round(16 * s);
+        const h = Math.round(128 * s);
+        const pos = keysArea.mapToItem(popupLayer, k.x - Math.round(8 * s), k.y + k.h - h);
+        preview.x = Math.max(0, Math.min(popupLayer.width - w, pos.x));
+        preview.y = pos.y;
+        preview.width = w;
+        preview.height = h;
+        preview.label = shifted(k.c);
+        preview.visible = true;
+    }
+
+    // ------------------------------------------------------------ popups
+
+    Rectangle {
+        id: preview
+        property string label
+        parent: keyboard.popupLayer
+        visible: false
+        radius: Math.round(10 * keyboard.s)
+        color: theme.key
+        Rectangle { // shadow
+            z: -1
+            anchors.fill: parent
+            anchors.margins: -Math.round(2 * keyboard.s)
+            anchors.topMargin: Math.round(2 * keyboard.s)
+            radius: parent.radius + Math.round(2 * keyboard.s)
+            color: theme.popupShadow
+            opacity: 0.6
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: Math.round(14 * keyboard.s)
+            text: preview.label
+            color: theme.text
+            font.pixelSize: Math.round(44 * keyboard.s)
+        }
+    }
+
+    Rectangle {
+        id: accentPopup
+        parent: keyboard.popupLayer
+        visible: false
+        property var items: []
+        property int selected: 0
+        readonly property real cell: Math.round(60 * keyboard.s)
+        readonly property real gap: Math.round(4 * keyboard.s)
+        readonly property real pad: Math.round(6 * keyboard.s)
+        width: items.length * cell + (items.length - 1) * gap + 2 * pad
+        height: cell + 2 * pad
+        radius: Math.round(12 * keyboard.s)
+        color: theme.key
+
+        function open(k, list) {
+            items = list;
+            selected = 0;
+            const keyCentre = keysArea.mapToItem(popupLayer, k.x + k.w / 2, k.y);
+            // The first item sits above the finger, like AOSP.
+            x = Math.max(0, Math.min(popupLayer.width - width, keyCentre.x - pad - cell / 2));
+            y = keyCentre.y - Math.round(84 * keyboard.s);
+            visible = true;
+        }
+        function select(px) {
+            const i = Math.floor((px - pad + gap / 2) / (cell + gap));
+            selected = Math.max(0, Math.min(items.length - 1, i));
+        }
+        function chosen() {
+            return items.length > 0 ? items[selected] : "";
+        }
+
+        Rectangle { // shadow
+            z: -1
+            anchors.fill: parent
+            anchors.margins: -Math.round(2 * keyboard.s)
+            anchors.topMargin: Math.round(2 * keyboard.s)
+            radius: parent.radius + Math.round(2 * keyboard.s)
+            color: theme.popupShadow
+            opacity: 0.6
+        }
+        Row {
+            x: accentPopup.pad
+            y: accentPopup.pad
+            spacing: accentPopup.gap
+            Repeater {
+                model: accentPopup.items
+                Rectangle {
+                    required property string modelData
+                    required property int index
+                    width: accentPopup.cell
+                    height: accentPopup.cell
+                    radius: keyboard.radius8
+                    color: index === accentPopup.selected ? theme.action : "transparent"
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData
+                        font.pixelSize: Math.round(26 * keyboard.s)
+                        color: index === accentPopup.selected ? theme.actionText : theme.text
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ settings
+
+    Rectangle {
+        anchors.fill: keysArea
+        visible: keyboard.settingsOpen
+        color: theme.keyboardBackground
+
+        MouseArea { anchors.fill: parent } // keep touches off the keys
+
+        Flow {
+            anchors.fill: parent
+            anchors.leftMargin: padX
+            anchors.rightMargin: padX
+            spacing: keyGap
+
+            Repeater {
+                model: [
+                    { label: qsTr("Autocorrect"), on: controller.autoCorrect, toggle: () => controller.autoCorrect = !controller.autoCorrect },
+                    { label: qsTr("Capitalize sentences"), on: controller.autoCapitalize, toggle: () => controller.autoCapitalize = !controller.autoCapitalize },
+                    { label: qsTr("Suggestions"), on: controller.showSuggestions, toggle: () => controller.showSuggestions = !controller.showSuggestions },
+                    { label: qsTr("Double space types a period"), on: controller.doubleSpacePeriod, toggle: () => controller.doubleSpacePeriod = !controller.doubleSpacePeriod },
+                ].concat(controller.availableLanguages.map((l) => ({
+                    label: l.name,
+                    on: controller.languages.indexOf(l.code) >= 0,
+                    toggle: () => {
+                        const list = controller.languages.slice();
+                        const i = list.indexOf(l.code);
+                        if (i >= 0) list.splice(i, 1); else list.push(l.code);
+                        controller.languages = list; // ignored if it would leave none
+                    },
+                })))
+                Rectangle {
+                    required property var modelData
+                    width: chipLabel.implicitWidth + Math.round(40 * keyboard.s)
+                    height: keyboard.keyHeight
+                    radius: keyboard.radius8
+                    color: modelData.on ? theme.action : theme.functionKey
+                    Text {
+                        id: chipLabel
+                        anchors.centerIn: parent
+                        text: (modelData.on ? "✓  " : "") + modelData.label
+                        color: modelData.on ? theme.actionText : theme.text
+                        font.pixelSize: Math.round(17 * keyboard.s)
+                        font.weight: Font.Medium
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: modelData.toggle()
+                    }
+                }
+            }
+        }
+    }
+}

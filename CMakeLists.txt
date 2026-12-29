@@ -13,3 +13,8 @@ include(CTest)
 
 add_subdirectory(engine)
 add_subdirectory(dictionaries)
+
+option(DRIFTWOOD_KEYBOARD "Build the keyboard app (needs Qt 6)" ON)
+if(DRIFTWOOD_KEYBOARD)
+    add_subdirectory(app)
+endif()
