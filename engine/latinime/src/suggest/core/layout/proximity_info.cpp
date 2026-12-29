@@ -95,6 +95,50 @@ ProximityInfo::ProximityInfo(JNIEnv *env, const int keyboardWidth, const int key
     initializeG();
 }
 
+template<typename T>
+static void copyOrFillZero(const T *src, const int len, T *buffer) {
+    if (src) {
+        memcpy(buffer, src, len * sizeof(buffer[0]));
+    } else {
+        memset(buffer, 0, len * sizeof(buffer[0]));
+    }
+}
+
+ProximityInfo::ProximityInfo(const int keyboardWidth, const int keyboardHeight,
+        const int gridWidth, const int gridHeight, const int mostCommonKeyWidth,
+        const int mostCommonKeyHeight, const int *proximityChars, const int keyCount,
+        const int *keyXCoordinates, const int *keyYCoordinates, const int *keyWidths,
+        const int *keyHeights, const int *keyCharCodes, const float *sweetSpotCenterXs,
+        const float *sweetSpotCenterYs, const float *sweetSpotRadii)
+        : GRID_WIDTH(gridWidth), GRID_HEIGHT(gridHeight), MOST_COMMON_KEY_WIDTH(mostCommonKeyWidth),
+          MOST_COMMON_KEY_WIDTH_SQUARE(mostCommonKeyWidth * mostCommonKeyWidth),
+          NORMALIZED_SQUARED_MOST_COMMON_KEY_HYPOTENUSE(1.0f +
+                  GeometryUtils::SQUARE_FLOAT(static_cast<float>(mostCommonKeyHeight) /
+                          static_cast<float>(mostCommonKeyWidth))),
+          CELL_WIDTH((keyboardWidth + gridWidth - 1) / gridWidth),
+          CELL_HEIGHT((keyboardHeight + gridHeight - 1) / gridHeight),
+          KEY_COUNT(std::min(keyCount, MAX_KEY_COUNT_IN_A_KEYBOARD)),
+          KEYBOARD_WIDTH(keyboardWidth), KEYBOARD_HEIGHT(keyboardHeight),
+          KEYBOARD_HYPOTENUSE(hypotf(KEYBOARD_WIDTH, KEYBOARD_HEIGHT)),
+          HAS_TOUCH_POSITION_CORRECTION_DATA(keyCount > 0 && keyXCoordinates && keyYCoordinates
+                  && keyWidths && keyHeights && keyCharCodes && sweetSpotCenterXs
+                  && sweetSpotCenterYs && sweetSpotRadii),
+          mProximityCharsArray(new int[GRID_WIDTH * GRID_HEIGHT * MAX_PROXIMITY_CHARS_SIZE
+                  /* proximityCharsLength */]),
+          mLowerCodePointToKeyMap() {
+    copyOrFillZero(proximityChars, GRID_WIDTH * GRID_HEIGHT * MAX_PROXIMITY_CHARS_SIZE,
+            mProximityCharsArray);
+    copyOrFillZero(keyXCoordinates, KEY_COUNT, mKeyXCoordinates);
+    copyOrFillZero(keyYCoordinates, KEY_COUNT, mKeyYCoordinates);
+    copyOrFillZero(keyWidths, KEY_COUNT, mKeyWidths);
+    copyOrFillZero(keyHeights, KEY_COUNT, mKeyHeights);
+    copyOrFillZero(keyCharCodes, KEY_COUNT, mKeyCodePoints);
+    copyOrFillZero(sweetSpotCenterXs, KEY_COUNT, mSweetSpotCenterXs);
+    copyOrFillZero(sweetSpotCenterYs, KEY_COUNT, mSweetSpotCenterYs);
+    copyOrFillZero(sweetSpotRadii, KEY_COUNT, mSweetSpotRadii);
+    initializeG();
+}
+
 ProximityInfo::~ProximityInfo() {
     delete[] mProximityCharsArray;
 }

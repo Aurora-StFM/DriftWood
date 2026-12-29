@@ -35,6 +35,16 @@ class ProximityInfo {
             const jintArray keyYCoordinates, const jintArray keyWidths, const jintArray keyHeights,
             const jintArray keyCharCodes, const jfloatArray sweetSpotCenterXs,
             const jfloatArray sweetSpotCenterYs, const jfloatArray sweetSpotRadii);
+    // DriftWood: the same from plain arrays, without JNI. proximityChars holds
+    // gridWidth * gridHeight * MAX_PROXIMITY_CHARS_SIZE code points; the key
+    // and sweet-spot arrays hold keyCount entries and may be null.
+    ProximityInfo(const int keyboardWidth, const int keyboardHeight,
+            const int gridWidth, const int gridHeight,
+            const int mostCommonKeyWidth, const int mostCommonKeyHeight,
+            const int *proximityChars, const int keyCount, const int *keyXCoordinates,
+            const int *keyYCoordinates, const int *keyWidths, const int *keyHeights,
+            const int *keyCharCodes, const float *sweetSpotCenterXs,
+            const float *sweetSpotCenterYs, const float *sweetSpotRadii);
     ~ProximityInfo();
     bool hasSpaceProximity(const int x, const int y) const;
     float getNormalizedSquaredDistanceFromCenterFloatG(

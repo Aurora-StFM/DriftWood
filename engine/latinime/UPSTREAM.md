@@ -11,7 +11,9 @@ LineageOS's copy:
 Changes made here are kept small and in separate commits whose subject
 starts with `latinime:`, so they can be re-applied when updating. List:
 
-- (none yet)
+- `latinime: Add plain-array ProximityInfo and result access`: a
+  ProximityInfo constructor and `SuggestionResults::takeSuggestions()` that
+  don't need JNI.
 
 To update: copy a newer `native/jni/src` over `src/`, then re-apply the
 `latinime:` commits (`git log --oneline -- engine/latinime/src`).

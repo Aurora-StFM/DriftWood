@@ -38,7 +38,19 @@ class SuggestionResults {
             jintArray outScoresArray, jintArray outSpaceIndicesArray, jintArray outTypesArray,
             jintArray outAutoCommitFirstWordConfidenceArray,
             jfloatArray outWeightOfLangModelVsSpatialModel);
-    void addPrediction(const int *const codePoints, const int codePointCount, const int score);
+    // DriftWood: hands the results over without JNI, best first.
+    std::vector<SuggestedWord> takeSuggestions() {
+        std::vector<SuggestedWord> words;
+        while (!mSuggestedWords.empty()) {
+            words.insert(words.begin(), mSuggestedWords.top());
+            mSuggestedWords.pop();
+        }
+        return words;
+    }
+    float getWeightOfLangModelVsSpatialModel() const {
+        return mWeightOfLangModelVsSpatialModel;
+    }
+        void addPrediction(const int *const codePoints, const int codePointCount, const int score);
     void addSuggestion(const int *const codePoints, const int codePointCount,
             const int score, const int type, const int indexToPartialCommit,
             const int autocimmitFirstWordConfindence);
