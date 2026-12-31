@@ -6,7 +6,7 @@ autocorrect engine (LatinIME's C++ core) with its dictionaries, including
 Norwegian.
 
 Made for touchscreen Linux devices first, the Surface Pro X with the
-[Surface Pro X Fedora kit](https://github.com/Aurora-StFM/surface-pro-x-fedora)
+[Surface Pro X Fedora kit](https://github.com/PolarisBa/surface-pro-x-fedora)
 and the bowshock images in particular.
 
 **Status:** first version of the keyboard, working on the maintainer's
